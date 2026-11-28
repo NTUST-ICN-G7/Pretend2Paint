@@ -39,6 +39,7 @@ from pretend2paint.core.flow.messages import (
     Direction,
     MessageType,
 )
+from pretend2paint.core.flow.player import PlayerEngine
 from pretend2paint.core.flow.server import GameServer, clean_nickname
 from pretend2paint.core.flow.settings import MAX_PLAYERS, MIN_PLAYERS, LobbySettings
 from pretend2paint.core.flow.timers import TimerId, TimerKind
@@ -79,6 +80,7 @@ __all__ = [
     "PeerJoined",
     "PeerLeft",
     "PlayerInfo",
+    "PlayerEngine",
     "PlayerView",
     "RejectReason",
     "Rejected",
