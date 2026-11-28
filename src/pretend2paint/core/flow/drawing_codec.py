@@ -10,7 +10,7 @@ from pretend2paint.common.types import Drawing, Stroke
 MAX_STROKES = 500
 MAX_POINTS = 5000
 """整張畫所有筆畫加起來的點數上限，防止超大封包。"""
-_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
 class PayloadError(ValueError):
@@ -41,7 +41,7 @@ def drawing_from_payload(data: Any) -> Drawing:
         if not isinstance(raw, Mapping):
             raise PayloadError("stroke 必須是物件")
         color, width, points = raw.get("color"), raw.get("width"), raw.get("points")
-        if not isinstance(color, str) or not _COLOR.match(color):
+        if not isinstance(color, str) or not _COLOR.fullmatch(color):
             raise PayloadError("color 必須是 #RRGGBB")
         if not _is_unit_number(width) or width == 0:
             raise PayloadError("width 必須是 0～1 之間的正數")
@@ -63,9 +63,11 @@ def drawing_from_payload(data: Any) -> Drawing:
 
 
 def _is_unit_number(value: Any) -> bool:
+    # 先比大小再檢查 isfinite：超大整數（例如 10**400）直接 math.isfinite 會丟 OverflowError。
+    # NaN 和 0～1 比較都是 False，所以範圍檢查也會擋掉 NaN；isfinite 留著當保險。
     return (
         isinstance(value, int | float)
         and not isinstance(value, bool)
-        and math.isfinite(value)
         and 0 <= value <= 1
+        and math.isfinite(value)
     )

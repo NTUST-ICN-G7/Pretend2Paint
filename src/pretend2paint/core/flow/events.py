@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pretend2paint.common.types import Drawing, PlayerId
-from pretend2paint.core.flow.messages import MessageType
+from pretend2paint.core.flow.messages import MessageType, snapshot
 from pretend2paint.core.flow.timers import TimerId
 
 # ---- 來自 p2p（由 runtime 轉成事件）----
@@ -36,6 +36,9 @@ class MessageReceived:
     message_type: MessageType
     payload: Mapping[str, Any]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "payload", snapshot(self.payload))
+
 
 # ---- 來自 runtime 的計時器 ----
 
@@ -63,10 +66,18 @@ class UpdateConfig:
 
     settings: Mapping[str, Any]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "settings", snapshot(self.settings))
+
 
 @dataclass(frozen=True, slots=True)
 class StartGame:
     """開房者按下開始。"""
+
+
+@dataclass(frozen=True, slots=True)
+class NextRound:
+    """開房者在分數畫面按「下一局」。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +109,14 @@ class GuessWord:
 
 
 type UiCommand = (
-    JoinRoom | UpdateConfig | StartGame | SubmitDrawing | FlagDrawing | CastVote | GuessWord
+    JoinRoom
+    | UpdateConfig
+    | StartGame
+    | NextRound
+    | SubmitDrawing
+    | FlagDrawing
+    | CastVote
+    | GuessWord
 )
 """UI 送給 PlayerEngine 的操作。"""
 

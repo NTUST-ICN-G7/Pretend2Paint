@@ -5,16 +5,21 @@ import pytest
 
 from pretend2paint.common.types import BLANK_DRAWING, Drawing, Phase, Stroke
 from pretend2paint.core.flow import (
+    BROADCASTABLE_MESSAGES,
     SECRET_MESSAGES,
     Broadcast,
     CastVote,
     Direction,
+    MessageReceived,
     MessageType,
+    NextRound,
     PayloadError,
     PlayerView,
+    RoundSummary,
     TimerId,
     TimerKind,
     Unicast,
+    UpdateConfig,
     VoteState,
     drawing_from_payload,
     drawing_to_payload,
@@ -41,6 +46,7 @@ def test_every_message_has_a_direction() -> None:
         MessageType.REVIEW_FLAG,
         MessageType.VOTE,
         MessageType.SPY_GUESS,
+        MessageType.NEXT_ROUND,
     }
 
 
@@ -124,3 +130,63 @@ def test_too_many_points_rejected() -> None:
     big = {"strokes": [{"color": "#000000", "width": 0.1, "points": [[0.5, 0.5]] * 5001}]}
     with pytest.raises(PayloadError):
         drawing_from_payload(big)
+
+
+# ---- review fixes（PR #16 B 的意見）----
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"strokes": [{"color": "#000000", "width": 0.1, "points": [[10**400, 0]]}]},
+        {"strokes": [{"color": "#000000", "width": 10**400, "points": [[0, 0]]}]},
+        {"strokes": [{"color": "#123456\n", "width": 0.1, "points": [[0, 0]]}]},
+    ],
+)
+def test_huge_int_and_trailing_newline_rejected(bad: object) -> None:
+    with pytest.raises(PayloadError):
+        drawing_from_payload(bad)
+
+
+@pytest.mark.parametrize(
+    "player_only", [m for m in MessageType if m.direction is Direction.TO_SERVER]
+)
+def test_player_to_server_message_cannot_be_broadcast(player_only: MessageType) -> None:
+    with pytest.raises(ValueError):
+        Broadcast(player_only, {})
+
+
+def test_broadcast_whitelist_has_no_secret_and_no_to_server() -> None:
+    assert not (BROADCASTABLE_MESSAGES & SECRET_MESSAGES)
+    assert all(m.direction is Direction.TO_PLAYER for m in BROADCASTABLE_MESSAGES)
+
+
+def test_effect_and_event_payloads_are_snapshots() -> None:
+    source = {"items": [1, 2], "nested": {"a": 1}}
+    uni = Unicast("p1", MessageType.ROOM_STATE, source)
+    bro = Broadcast(MessageType.ROOM_STATE, source)
+    msg = MessageReceived("p1", MessageType.VOTE, source)
+    cfg = UpdateConfig(source)
+    source["items"].append(3)
+    source["nested"]["a"] = 99
+    for payload in (uni.payload, bro.payload, msg.payload, cfg.settings):
+        assert payload == {"items": [1, 2], "nested": {"a": 1}}
+    json.dumps(bro.payload)  # 仍然是一般 dict，可以直接序列化
+
+
+def test_view_snapshots_do_not_follow_source() -> None:
+    settings = {"rounds": 5}
+    deltas = {"p1": 8}
+    view = PlayerView(settings=settings)
+    summary = RoundSummary("scored", deltas, {}, deltas)
+    settings["rounds"] = 99
+    deltas["p1"] = -100
+    assert view.settings == {"rounds": 5}
+    assert summary.normal_delta == {"p1": 8}
+    with pytest.raises(TypeError):
+        summary.total_delta["p1"] = 0  # type: ignore[index]
+
+
+def test_next_round_is_player_to_server() -> None:
+    assert MessageType.NEXT_ROUND.direction is Direction.TO_SERVER
+    assert NextRound() == NextRound()

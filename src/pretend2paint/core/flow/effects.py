@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Any
 
 from pretend2paint.common.types import PlayerId
-from pretend2paint.core.flow.messages import SECRET_MESSAGES, MessageType
+from pretend2paint.core.flow.messages import BROADCASTABLE_MESSAGES, MessageType, snapshot
 from pretend2paint.core.flow.timers import TimerId
 from pretend2paint.core.flow.views import PlayerView
 
@@ -19,6 +19,9 @@ class Unicast:
     message_type: MessageType
     payload: Mapping[str, Any]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "payload", snapshot(self.payload))
+
 
 @dataclass(frozen=True, slots=True)
 class Broadcast:
@@ -28,8 +31,9 @@ class Broadcast:
     payload: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        if self.message_type in SECRET_MESSAGES:
-            raise ValueError(f"{self.message_type} 是機密訊息，只能用 Unicast")
+        if self.message_type not in BROADCASTABLE_MESSAGES:
+            raise ValueError(f"{self.message_type} 不在廣播白名單，只能用 Unicast")
+        object.__setattr__(self, "payload", snapshot(self.payload))
 
 
 @dataclass(frozen=True, slots=True)

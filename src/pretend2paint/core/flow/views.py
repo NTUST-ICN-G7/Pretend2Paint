@@ -3,9 +3,11 @@
 PlayerView 只包含這位玩家有權看到的東西；UI 只依它顯示，不自己判斷規則。
 """
 
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any
 
 from pretend2paint.common.types import Drawing, Phase, PlayerId, Role
@@ -86,6 +88,11 @@ class RoundSummary:
     total_delta: Mapping[PlayerId, int]
     removed: tuple[PlayerId, ...] = ()
 
+    def __post_init__(self) -> None:
+        # 分數表是 {玩家: 整數}，複製後用唯讀包裝；UI 只讀，不會拿去 json.dumps
+        for name in ("normal_delta", "disciplinary_delta", "total_delta"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+
 
 @dataclass(frozen=True, slots=True)
 class PlayerView:
@@ -100,6 +107,8 @@ class PlayerView:
     players: tuple[PlayerInfo, ...] = ()
     is_owner: bool = False
     can_start: bool = False
+    can_next_round: bool = False
+    """分數畫面上「下一局」按鈕能不能按（只有開房者）。"""
     settings: Mapping[str, Any] | None = None
 
     my_role: Role | None = None
@@ -136,3 +145,8 @@ class PlayerView:
     """分數快照截至第幾回合；None＝尚無分數。"""
     errors: tuple[str, ...] = field(default=())
     """要顯示給玩家的提示，例如「暱稱不可空白」。"""
+
+    def __post_init__(self) -> None:
+        if self.settings is not None:
+            frozen = MappingProxyType(copy.deepcopy(dict(self.settings)))
+            object.__setattr__(self, "settings", frozen)

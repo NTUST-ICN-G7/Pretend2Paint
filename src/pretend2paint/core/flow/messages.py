@@ -3,7 +3,10 @@
 core 只用這裡的名稱；對應到 streaming 的封包編號由 runtime 負責。
 """
 
+import copy
+from collections.abc import Mapping
 from enum import StrEnum
+from typing import Any
 
 
 class Direction(StrEnum):
@@ -26,6 +29,7 @@ class MessageType(StrEnum):
     REVIEW_FLAG = "review_flag"
     VOTE = "vote"
     SPY_GUESS = "spy_guess"
+    NEXT_ROUND = "next_round"
 
     # 伺服器 → 玩家
     ROOM_STATE = "room_state"
@@ -55,6 +59,7 @@ _TO_SERVER = frozenset(
         MessageType.REVIEW_FLAG,
         MessageType.VOTE,
         MessageType.SPY_GUESS,
+        MessageType.NEXT_ROUND,
     }
 )
 
@@ -68,3 +73,28 @@ SECRET_MESSAGES = frozenset(
     }
 )
 """只能單播、絕不能廣播的訊息（ADR 0008 機密規則 A、B 類）。"""
+
+BROADCASTABLE_MESSAGES = frozenset(
+    {
+        MessageType.ROOM_STATE,
+        MessageType.ROUND_STATE_SYNC,
+        MessageType.VOTE_RESULT,
+        MessageType.REVEAL_ALL,
+        MessageType.ROUND_RESULT,
+        MessageType.GAME_OVER,
+    }
+)
+"""明確允許廣播的訊息（白名單）。其他一律只能單播。
+
+注意：REVEAL_ALL 在白名單裡，只代表「可以用廣播送」；
+什麼時候能送（結算提交成功之後）由 GameServer 保證，不靠這張表。
+"""
+
+
+def snapshot(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """建立當下的深拷貝（一般 dict / list，可以直接 json.dumps）。
+
+    所有權規則：Effect / Event 建立時就複製一份，之後外部再改原本的 dict
+    不會影響已送出的內容；拿到 Effect 的人（runtime）只讀、不修改。
+    """
+    return copy.deepcopy(dict(payload))
