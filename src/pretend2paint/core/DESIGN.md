@@ -1,4 +1,6 @@
-# Core 共用設計文件 v5.2（A＋B）
+# Core 共用設計文件 v5.3（A＋B）
+
+> v5.3 變更（對齊已合併的 `ui/README.md`，Issue #11）：「平票」改為**間諜的畫在最高票之中**；最高票都不是間諜的畫＝逃脫；**沒有任何有效票＝平票，要猜**；分數畫面改為**開房者按「下一局」**（新增 `NEXT_ROUND` 封包、`NextRound` 操作、`PlayerView.can_next_round`）。階段順序不變。
 
 > v5.2 變更（回應 B 對 #14 的審查）：ADR 改為 0008 並依賴 0007；`WordBank.draw` 加 `last_answer`；開房者斷線顯示最後快照；`ReviewPlan` 驗證補強；機密規則分三類；提交的原子性與事件順序。
 
@@ -34,10 +36,10 @@
 | 10 | 違規處罰 | 作者第 1 次違規 −15；第 2 次違規在該局結算後**踢出**。檢舉者連續 3 次檢舉失敗 −3，第 4 次再 −6 並暫停下一次審查權（照 B v1.2） |
 | 11 | 參考圖違規 | 間諜拿到的那張參考圖被判違規 → **本局作廢**（VOID）：跳過投票與猜詞、正常分 0、處罰照算、不算完成回合 |
 | 12 | 投票 | 只有一般玩家能投（匿名投畫作編號）；不能投自己、不能投清白畫（被參考的那張）；看不到即時票數；只認第一張有效票。**棄票**：按「棄票」鍵＝送出棄票並鎖定（之後不能再投）；時間到沒投＝棄票。兩者計票結果相同 |
-| 13 | 投票結果 | 間諜唯一最高票 → **被抓，要猜**；一般玩家唯一最高票 → **間諜逃脫**；**全部一般玩家都棄票 → 間諜逃脫**；有人投但平票 → **間諜要猜** |
+| 13 | 投票結果 | 間諜唯一最高票 → **被抓，要猜**；間諜的畫和其他畫並列最高 → **平票，要猜**；**沒有任何有效票 → 算平票，要猜**；最高票（唯一或並列）都不是間諜的畫 → **間諜逃脫**（與 `ui/README.md` 一致） |
 | 14 | 猜詞 | 正規化（NFKC、去空白、小寫）後等於答案或別名才算對；逾時＝猜錯；間諜猜詞時只看得到**沒被判違規**的畫 |
 | 15 | 公開 | 結果鎖定後，所有畫作（含違規的）、作者、答案、間諜公開給所有人 |
-| 16 | 回合 | 完成 **5** 回合結束（作廢局不算）；demo 可設 2。顯示的回合編號在每局開始時固定（＝已完成回合＋1），作廢補局沿用同一個編號 |
+| 16 | 回合 | 分數畫面（ROUND_END）沒有倒數，**開房者按「下一局」**才開始下一局（作廢局的「繼續」也是）。完成 **5** 回合結束（作廢局不算）；demo 可設 2。顯示的回合編號在每局開始時固定（＝已完成回合＋1），作廢補局沿用同一個編號 |
 | 17 | 斷線 | 以**結算提交點**為界（第 11 節）：**提交前**任一玩家斷線 → 本局作廢（VOID_DISCONNECT）：公布本局資訊、完全不計分（含本局審查處罰）、不算完成回合；**提交後**（REVEAL、ROUND_END）斷線 → 本局結果照算，下一局開始前移除該玩家。人數 < 4 → 遊戲結束。開房者（伺服器）斷線 → 遊戲結束。不重連；遊戲中不能加入 |
 | 18 | 最終排名 | 只列遊戲結束時仍在場的玩家；被踢出或中途離開的人顯示在「已離開」清單（保留歷史分數），不參與名次與冠軍 |
 
@@ -54,12 +56,11 @@
 
 | 結果 | 間諜 | 投中間諜的一般玩家 | 其他一般玩家 |
 | :--- | :---: | :---: | :---: |
-| 一般玩家唯一最高票（逃脫） | +3 | base | 0 |
-| 一般玩家全部棄票（逃脫） | +3 | — | 0 |
+| 最高票都不是間諜的畫（逃脫） | +3 | base | 0 |
 | 間諜唯一最高票、猜對 | +1 | base | 0 |
 | 間諜唯一最高票、猜錯 / 逾時 | −3 | base＋3 | 0 |
-| 平票、猜對 | +1 | base | 0 |
-| 平票、猜錯 / 逾時 | 0 | base | 0 |
+| 平票（含沒有有效票）、猜對 | +1 | base | 0 |
+| 平票（含沒有有效票）、猜錯 / 逾時 | 0 | base | 0 |
 | VOID_REFERENCE（參考圖違規） | 0 | 0 | 0（處罰照算） |
 | VOID_DISCONNECT（有人斷線） | 0 | 0 | 0（處罰也不算） |
 
@@ -90,10 +91,10 @@
 
 ```text
 LOBBY ─開始(4～10人)─► DEAL ─► DRAWING ─► SPY_ACTION ─► REVIEW ─┬─ 參考圖違規 ─────────────────────────► REVEAL(VOID_REFERENCE)
-                                                                  └─► VOTING ─┬─ 逃脫（含全棄票）────► REVEAL
-                                                                              └─ 被抓 / 平票 ─► SPY_GUESS ─► REVEAL
-REVEAL ─► ROUND_END ─┬─ 完成 5 回合 或 人數 < 4 ─► 遊戲結束
-                     └─ 否則 ─► DEAL（新 attempt）
+                                                                  └─► VOTING ─┬─ 逃脫（最高票都不是間諜）──► REVEAL
+                                                                              └─ 被抓 / 平票（含無票）─► SPY_GUESS ─► REVEAL
+REVEAL(10 秒) ─► ROUND_END ─┬─ 完成 5 回合 或 人數 < 4 ─► 遊戲結束
+                            └─ 開房者按「下一局」(NEXT_ROUND) ─► DEAL（新 attempt）
 提交點之前（DEAL～SPY_GUESS）有人斷線 ─► REVEAL(VOID_DISCONNECT) ─► ROUND_END
 提交點之後（REVEAL、ROUND_END）有人斷線 ─► 本局照常結束，下一局前移除該玩家（第 11 節）
 ```
@@ -433,16 +434,16 @@ def tally_votes(votes: Mapping[PlayerId, PlayerId]) -> Counter[PlayerId]: ...
 
 
 class VoteStatus(StrEnum):
-    SPY_ESCAPED = "spy_escaped"  # 一般玩家唯一最高，或【改】全部棄票
+    SPY_ESCAPED = "spy_escaped"  # 【v5.3】最高票（唯一或並列）都不是間諜的畫
     SPY_CAUGHT = "spy_caught"  # 間諜唯一最高
-    TIE = "tie"  # 有人投但最高票平手
+    TIE = "tie"  # 【v5.3】間諜和其他人並列最高，或沒有任何有效票
 
 
 @dataclass(frozen=True)
 class VoteOutcome:
     top: tuple[PlayerId, ...]
     status: VoteStatus  # 【改】直接放結果，不用再呼叫 .status(spy)
-    all_abstained: bool  # 【新】
+    all_abstained: bool  # 沒有任何有效票（此時 status＝TIE）
 
 
 def resolve_vote(tally: Counter[PlayerId], spy: PlayerId) -> VoteOutcome: ...
@@ -707,6 +708,11 @@ class StartGame:
 
 
 @dataclass(frozen=True)
+class NextRound:
+    pass  # 【v5.3】只有開房者，只在 ROUND_END 有效
+
+
+@dataclass(frozen=True)
 class SubmitDrawing:
     drawing: Drawing  # 可重複；倒數到 0 由 UI 自動送
 
@@ -726,7 +732,7 @@ class GuessWord:
     text: str
 ```
 
-所有 UI 操作（含開房者的 `UpdateConfig`、`StartGame`）都由 `PlayerEngine` 轉成送往伺服器的封包；伺服器檢查 `sender == owner` 才接受開始與改設定。
+所有 UI 操作（含開房者的 `UpdateConfig`、`StartGame`、`NextRound`）都由 `PlayerEngine` 轉成送往伺服器的封包；伺服器檢查 `sender == owner` 才接受開始、改設定與下一局。
 
 ### 6.2 動作 `effects.py`、計時 `timers.py`
 
@@ -769,7 +775,7 @@ class GameOver:
 
 
 class TimerKind(StrEnum):
-    PHASE_END = "phase_end"  # 一般階段結束（DEAL、VOTING、SPY_GUESS、REVEAL、ROUND_END）
+    PHASE_END = "phase_end"  # 一般階段結束（DEAL、VOTING、SPY_GUESS、REVEAL）；ROUND_END 沒有計時器，等 NEXT_ROUND
     SUBMIT_CLOSE = "submit_close"  # DRAWING / SPY_ACTION：秒數＋寬限到期、定稿
     REVIEW_ITEM = "review_item"  # REVIEW：第 step 張播完
 
@@ -821,6 +827,7 @@ class PlayerView:
     players: tuple[PlayerInfo, ...]  # id、暱稱、在線、分數
     is_owner: bool
     can_start: bool  # 開房者 + 人數 4～10
+    can_next_round: bool  # 【v5.3】開房者 + ROUND_END + 遊戲未結束
     config: GameConfig | None
 
     my_role: Role | None
@@ -882,6 +889,7 @@ class VoteState(StrEnum):
 | `JOIN_ROOM` | P → S | 單播 | `{nickname}` |
 | `UPDATE_CONFIG` | P（開房者）→ S | 單播 | `{config}` |
 | `START_GAME` | P（開房者）→ S | 單播 | `{}` |
+| `NEXT_ROUND` | P（開房者）→ S | 單播 | `{attempt_id}`（只在 ROUND_END 有效）【v5.3】 |
 | `ROOM_STATE` | S → P | 廣播 | `{owner, accepting, players:[{id, nickname}], config}` |
 | `ROUND_STATE_SYNC` | S → P | 廣播 | `{match_id, attempt_id, phase, round_no, total_rounds, seconds_left}` |
 | `DEAL_WORD` | S → P | **單播** | `{attempt_id, role, text}` |
@@ -975,7 +983,8 @@ BLANK_DRAWING = Drawing()
 | R2 | 10 人時審查時間：10 張 × 5 秒 = 50 秒 | 可接受；太長再改每張秒數 |
 | R3 | 開房者的電腦保有秘密，理論上他能偷看 | 接受（期末專案），報告中說明 |
 | R4 | 「可辨認文字」的定義（數字、符號、箭頭算不算） | 開會時定幾個例子，寫進 game-rules |
-| R5 | 平票（有人投）時間諜要猜；全部棄票間諜直接逃脫 | A 提案，**待 team leader 核准** |
+| R5 | 平票＝間諜在最高票中，要猜；沒有有效票也要猜；最高票都不是間諜＝逃脫（v5.3 對齊 UI） | **待 team leader 核准** |
+| R9 | 分數畫面等開房者按「下一局」：開房者若一直不按，遊戲會停住 | 接受；開房者離開＝遊戲結束，不會卡死別人 |
 | R6 | 斷線作廢局連處罰也不算 | A 提案，**待 team leader 核准** |
 | R7 | 4～10 人、審查額度公式 ceil((N−3)/2) | A 提案，**待 team leader 核准** |
 | R8 | 新增 REVIEW 會讓一般玩家在 REVEAL 前看到畫作，和 ADR 0005「REVEAL 前畫作只給房主」衝突 | ADR 0008 部分取代 0005（PR #14），team leader 核准 |
