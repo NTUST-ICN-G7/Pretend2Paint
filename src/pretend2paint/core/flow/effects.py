@@ -58,6 +58,37 @@ class ViewChanged:
     view: PlayerView
 
 
+class RejectReason(StrEnum):
+    """伺服器拒絕玩家操作的原因。"""
+
+    BAD_PAYLOAD = "bad_payload"
+    WRONG_DIRECTION = "wrong_direction"
+    """收到「伺服器 → 玩家」方向的訊息。"""
+    NOT_JOINED = "not_joined"
+    ALREADY_JOINED = "already_joined"
+    BAD_NICKNAME = "bad_nickname"
+    ROOM_FULL = "room_full"
+    GAME_STARTED = "game_started"
+    NOT_OWNER = "not_owner"
+    WRONG_PHASE = "wrong_phase"
+    BAD_SETTINGS = "bad_settings"
+    NOT_ENOUGH_PLAYERS = "not_enough_players"
+
+
+@dataclass(frozen=True, slots=True)
+class Rejected:
+    """伺服器拒絕了某位玩家的操作，狀態沒有改變。
+
+    runtime 至少要記 log。之後如果 Streaming 同意新增 ACTION_RESULT（Issue #11 Q-12），
+    runtime 再把它轉成單播封包，讓 UI 顯示原因；在那之前不送給任何人。
+    """
+
+    to: PlayerId
+    action: MessageType
+    reason: RejectReason
+    detail: str = ""
+
+
 class GameOverReason(StrEnum):
     """遊戲結束原因。"""
 
@@ -73,5 +104,5 @@ class GameOver:
     reason: GameOverReason
 
 
-type Effect = Unicast | Broadcast | StartTimer | CancelTimer | ViewChanged | GameOver
+type Effect = Unicast | Broadcast | StartTimer | CancelTimer | ViewChanged | GameOver | Rejected
 """所有輸出動作。"""
