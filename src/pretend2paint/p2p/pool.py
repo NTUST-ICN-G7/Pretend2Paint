@@ -20,12 +20,14 @@ from .config import (
     DEFAULT_LISTEN_HOST,
     DEFAULT_ROOM,
     DEFAULT_TCP_PORT,
+    DIAL_DELAY_INTERVALS,
     DISCOVERY_INTERVAL,
     HANDSHAKE_TIMEOUT,
     HEARTBEAT_INTERVAL,
     HEARTBEAT_TIMEOUT,
     MAX_FRAME_SIZE,
     MAX_WRITE_BUFFER,
+    RETIRED_DRAIN_TIMEOUT,
 )
 from .discovery import Discovery
 from .messages import (
@@ -75,6 +77,8 @@ class _Connection:
     writer: asyncio.StreamWriter
     outbound: bool
     last_rx: float = 0.0
+    retired: bool = False
+    """重複連線中被淘汰的那條：不再送資料，只把對方已送出的讀完。"""
     task: asyncio.Task[None] | None = field(default=None)
     heartbeat: asyncio.Task[None] | None = field(default=None)
 
@@ -130,6 +134,9 @@ class ConnectionPool:
         self._listen_port = 0
         self._conns: dict[PlayerId, _Connection] = {}
         self._dialing: set[tuple[str, int]] = set()
+        self._dial_delay = discovery_interval * DIAL_DELAY_INTERVALS
+        self._sightings: dict[PlayerId, tuple[float, float]] = {}
+        """discovery 看到但還沒連上的 peer：(第一次看到, 最後一次看到) 的時間。"""
         self._background: set[asyncio.Task[None]] = set()
         self._data_handlers: list[DataHandler] = []
         self._joined_handlers: list[PeerHandler] = []
@@ -404,6 +411,14 @@ class ConnectionPool:
         # 只有 id 較小的一方主動連線，避免雙方同時連造成重複連線
         if self._server is None or ann.peer_id in self._conns or self._peer_id > ann.peer_id:
             return
+        # 持續看到一小段時間仍沒連上才撥號：對方可能正在手動 connect() 過來
+        now = asyncio.get_running_loop().time()
+        first, last = self._sightings.get(ann.peer_id, (now, now))
+        if now - last > 3 * self._dial_delay:
+            first = now  # 很久沒看到，重新計算
+        self._sightings[ann.peer_id] = (first, now)
+        if now - first < self._dial_delay:
+            return
         addr = (host, ann.tcp_port)
         if addr in self._dialing:
             return
@@ -454,13 +469,14 @@ class ConnectionPool:
             # 重複連線：雙方都保留「由 id 較小一方發起」的那條，結果一致
             dialer_new = self._peer_id if conn.outbound else pid
             if dialer_new != min(self._peer_id, pid):
-                conn.writer.close()
+                self._retire(conn)
                 return pid
             logger.debug("replace duplicate connection to %s", pid)
             self._conns[pid] = conn
-            existing.writer.close()
+            self._retire(existing)
             self._start_tasks(conn)
             return pid
+        self._sightings.pop(pid, None)
         self._conns[pid] = conn
         self._start_tasks(conn)
         logger.info("peer joined: %s (%s)", pid, "outbound" if conn.outbound else "inbound")
@@ -473,10 +489,34 @@ class ConnectionPool:
         conn.task = asyncio.create_task(self._read_loop(conn), name=f"p2p-read-{pid}")
         conn.heartbeat = asyncio.create_task(self._heartbeat_loop(conn), name=f"p2p-hb-{pid}")
 
+    def _retire(self, conn: _Connection) -> None:
+        """淘汰一條重複連線，但不丟資料。
+
+        對方可能在知道有重複連線之前，已經在這條上送了資料（例如加入房間的 JOIN_ROOM）。
+        所以不直接關閉：先半關閉（write_eof，告訴對方「我不會再送」），繼續把對方已送出的
+        資料讀完交給上層，讀到 EOF 再關；最多等 `RETIRED_DRAIN_TIMEOUT` 秒。
+        被淘汰的連線不會觸發 `peer_left`。
+        """
+        conn.retired = True
+        if conn.heartbeat is not None:
+            conn.heartbeat.cancel()
+        if conn.task is None:
+            conn.task = asyncio.create_task(self._read_loop(conn), name=f"p2p-drain-{conn.peer_id}")
+        self._background.add(conn.task)
+        conn.task.add_done_callback(self._background.discard)
+        try:
+            if conn.writer.can_write_eof():
+                conn.writer.write_eof()
+            else:
+                conn.writer.close()
+        except OSError:
+            conn.writer.close()
+        asyncio.get_running_loop().call_later(RETIRED_DRAIN_TIMEOUT, conn.writer.transport.abort)
+
     async def _heartbeat_loop(self, conn: _Connection) -> None:
         """定期送 PING，並在太久沒收到任何資料時中斷連線（read loop 會觸發 peer_left）。"""
         loop = asyncio.get_running_loop()
-        while not conn.writer.is_closing():
+        while not conn.writer.is_closing() and not conn.retired:
             idle = loop.time() - conn.last_rx
             if idle > self._heartbeat_timeout:
                 logger.warning("peer %s silent for %.1fs, disconnecting", conn.peer_id, idle)
@@ -513,6 +553,7 @@ class ConnectionPool:
             # 只有仍是目前那條連線時才算離開（被重複連線取代的不算）
             if self._conns.get(conn.peer_id) is conn:
                 del self._conns[conn.peer_id]
+                self._sightings.pop(conn.peer_id, None)
                 logger.info("peer left: %s", conn.peer_id)
                 self._emit(self._left_handlers, conn.peer_id)
 

@@ -22,6 +22,15 @@ CONNECT_TIMEOUT: Final = 3.0
 HANDSHAKE_TIMEOUT: Final = 3.0
 """等待對方 handshake 的逾時秒數。"""
 
+RETIRED_DRAIN_TIMEOUT: Final = 3.0
+"""重複連線被淘汰後，最多等幾秒把對方已送出的資料讀完，之後強制關閉。"""
+
+DIAL_DELAY_INTERVALS: Final = 2
+"""discovery 看到對方後，要持續看到幾個公告間隔、仍沒連上，才主動撥號。
+
+對方通常會先手動 `connect()`（例如加入房間），這樣可以避免兩邊同時連造成重複連線。
+"""
+
 MAX_FRAME_SIZE: Final = 64 * 1024
 """handshake 之後每個 p2p frame 的 payload 上限（bytes）；較大的資料會切成多個 frame。"""
 
