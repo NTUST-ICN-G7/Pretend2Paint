@@ -1,6 +1,6 @@
 import pytest
 
-from pretend2paint.ui.A._landing import _create_room_event, _join_room_event
+from pretend2paint.ui._landing import _create_room_event, _join_room_event
 
 
 def test_create_room_event_trims_player_name() -> None:

@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from pretend2paint.common.types import Role
-from pretend2paint.ui.A._presentation import _build_role_prompt_view
+from pretend2paint.ui._presentation import _build_role_prompt_view
 
 
 class _RolePromptScreen(ttk.Frame):

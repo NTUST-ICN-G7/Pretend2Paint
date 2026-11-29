@@ -4,7 +4,7 @@ import tkinter as tk
 from queue import Queue
 from tkinter import ttk
 
-from pretend2paint.ui.A._lobby import (
+from pretend2paint.ui._lobby import (
     _format_player_label,
     _LobbyPlayer,
     _start_game_event,

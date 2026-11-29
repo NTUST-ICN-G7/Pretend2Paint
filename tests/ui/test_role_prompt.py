@@ -1,7 +1,7 @@
 import pytest
 
 from pretend2paint.common.types import Role
-from pretend2paint.ui.A._presentation import _build_role_prompt_view
+from pretend2paint.ui._presentation import _build_role_prompt_view
 
 
 def test_civilian_view_contains_answer_only() -> None:

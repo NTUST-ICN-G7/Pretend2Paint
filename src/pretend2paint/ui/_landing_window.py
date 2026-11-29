@@ -4,7 +4,7 @@ import tkinter as tk
 from queue import Queue
 from tkinter import ttk
 
-from pretend2paint.ui.A._landing import (
+from pretend2paint.ui._landing import (
     _create_room_event,
     _join_room_event,
     _normalize_player_name,

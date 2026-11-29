@@ -1,4 +1,4 @@
-"""Framework-independent UI presentation data and transformations."""
+"""框架無關的 UI 顯示資料與轉換"""
 
 from dataclasses import dataclass
 
