@@ -13,7 +13,6 @@ def test_spy_who_must_guess_sees_hint_and_input() -> None:
     model = spy_guess_model(NS(must_guess=True, my_text="兩個字的水果", seconds_left=14.7))
     assert model.can_guess
     assert model.hint == "兩個字的水果"
-    assert model.seconds_left == 14
 
 
 def test_other_players_wait_and_never_see_hint() -> None:
@@ -34,11 +33,6 @@ def test_after_submit_input_is_locked() -> None:
 def test_missing_fields_fall_back_to_waiting() -> None:
     model = spy_guess_model(NS())
     assert not model.can_guess
-    assert model.seconds_left is None
-
-
-def test_negative_seconds_clamp_to_zero() -> None:
-    assert spy_guess_model(NS(must_guess=True, my_text="x", seconds_left=-1)).seconds_left == 0
 
 
 def test_normalize_guess() -> None:

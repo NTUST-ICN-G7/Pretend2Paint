@@ -17,10 +17,12 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from pretend2paint.ui.countdown import Countdown, format_seconds
 from pretend2paint.ui.round_result import format_delta, format_total, round_result_model
 from pretend2paint.ui.spy_guess import GuessState, normalize_guess, spy_guess_model
 
 PAD = 12
+TICK_MS = 200
 TITLE_FONT = ("TkDefaultFont", 20, "bold")
 HEADING_FONT = ("TkDefaultFont", 14, "bold")
 
@@ -36,6 +38,8 @@ class SpyGuessScreen(tk.Frame):
         super().__init__(master, padx=PAD, pady=PAD)
         self._on_guess = on_guess
         self._state = GuessState()
+        self._countdown = Countdown()
+        self._tick_id: str | None = None
         self._view: Any = None
 
         self._message = tk.Label(self, font=HEADING_FONT, wraplength=480, justify="center")
@@ -58,9 +62,9 @@ class SpyGuessScreen(tk.Frame):
         model = spy_guess_model(view, submitted=self._state.submitted)
         self._message.config(text=model.message)
         self._hint.config(text=f"你的提示：{model.hint}" if model.hint else "")
-        self._timer.config(
-            text="" if model.seconds_left is None else f"剩餘時間：{model.seconds_left}s"
-        )
+        key = (getattr(view, "attempt_id", None), getattr(view, "phase", None))
+        self._countdown.sync(key, getattr(view, "seconds_left", None))
+        self._tick()
         state = "normal" if model.can_guess else "disabled"
         self._entry.config(state=state)
         if model.hint is None:
@@ -70,6 +74,23 @@ class SpyGuessScreen(tk.Frame):
             self._entry.pack(pady=4)
             self._button.pack(pady=4)
         self._refresh_button()
+
+    def destroy(self) -> None:
+        self._cancel_tick()
+        super().destroy()
+
+    def _cancel_tick(self) -> None:
+        if self._tick_id is not None:
+            self.after_cancel(self._tick_id)
+            self._tick_id = None
+
+    def _tick(self) -> None:
+        """更新倒數文字；歸零或沒有倒數就不再排下一次。"""
+        self._cancel_tick()
+        remaining = self._countdown.remaining()
+        self._timer.config(text=format_seconds(remaining))
+        if remaining:
+            self._tick_id = self.after(TICK_MS, self._tick)
 
     def _refresh_button(self) -> None:
         can_guess = (
