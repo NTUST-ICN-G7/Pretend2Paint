@@ -1,7 +1,8 @@
-"""p2p 自己的控制訊息：TCP handshake 與 UDP discovery announcement。
+"""p2p 自己的控制訊息：TCP handshake、連線 frame 與 UDP discovery announcement。
 
 這些只在 p2p 內部使用，與 streaming 的封包格式（docs/protocol.md）無關。
-Handshake 完成後，TCP 連線上只會傳 streaming 送下來的 raw bytes。
+Handshake 完成後，TCP 連線上傳的是 p2p frame：`1-byte type + 4-byte length + payload`。
+`DATA` frame 的 payload 是上層送下來的 raw bytes，`PING` frame 是心跳（payload 為空）。
 """
 
 import json
@@ -15,11 +16,22 @@ from .config import (
     DISCOVERY_MAX_SIZE,
     HANDSHAKE_MAGIC,
     HANDSHAKE_MAX_SIZE,
+    MAX_FRAME_SIZE,
     PROTOCOL_VERSION,
 )
 
 _LENGTH = struct.Struct("!H")
 HANDSHAKE_HEADER_SIZE = len(HANDSHAKE_MAGIC) + _LENGTH.size
+
+_FRAME = struct.Struct("!BI")
+FRAME_HEADER_SIZE = _FRAME.size
+
+FRAME_DATA = 0x01
+"""Frame 類型：上層資料。"""
+FRAME_PING = 0x02
+"""Frame 類型：心跳。"""
+
+_FRAME_TYPES = frozenset({FRAME_DATA, FRAME_PING})
 
 
 class MessageError(ValueError):
@@ -99,6 +111,29 @@ def decode_hello(body: bytes) -> Hello:
     """解析 handshake 的 JSON 部分。"""
     peer_id, room, port = _load("hello", body)
     return Hello(peer_id=peer_id, room=room, listen_port=port)
+
+
+def encode_frame_header(frame_type: int, length: int) -> bytes:
+    """編出 frame header；`length` 是後面 payload 的長度。"""
+    if frame_type not in _FRAME_TYPES:
+        raise MessageError(f"unknown frame type: {frame_type!r}")
+    if not 0 <= length <= MAX_FRAME_SIZE:
+        raise MessageError(f"frame too large: {length}")
+    return _FRAME.pack(frame_type, length)
+
+
+def parse_frame_header(header: bytes) -> tuple[int, int]:
+    """解析 frame header，回傳 `(frame_type, length)`；格式不符時丟 `MessageError`。"""
+    if len(header) != FRAME_HEADER_SIZE:
+        raise MessageError("bad frame header size")
+    frame_type, length = _FRAME.unpack(header)
+    if frame_type not in _FRAME_TYPES:
+        raise MessageError(f"unknown frame type: 0x{frame_type:02x}")
+    if length > MAX_FRAME_SIZE:
+        raise MessageError(f"frame too large: {length}")
+    if frame_type == FRAME_PING and length != 0:
+        raise MessageError("ping frame must be empty")
+    return frame_type, length
 
 
 def encode_announcement(ann: Announcement) -> bytes:

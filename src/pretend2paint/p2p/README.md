@@ -53,7 +53,7 @@ await pool.start()
 
 ## API
 
-### `ConnectionPool(peer_id=None, *, room="default", host="0.0.0.0", port=0, discovery=True, discovery_port=50505, discovery_targets=None, discovery_interval=1.0, max_write_buffer=32 MiB)`
+### `ConnectionPool(peer_id=None, *, room="default", host="0.0.0.0", port=0, discovery=True, discovery_port=50505, discovery_targets=None, discovery_interval=1.0, max_write_buffer=32 MiB, heartbeat_interval=2.0, heartbeat_timeout=10.0)`
 
 一個 P2P 節點：UDP discovery + TCP 連線池。每個程式建立**一個**。
 
@@ -68,6 +68,8 @@ await pool.start()
 | `discovery_targets` | `Sequence[tuple[str, int]] \| None` | announcement 送往的位址；預設 `255.255.255.255:discovery_port`。主要給測試用 |
 | `discovery_interval` | `float` | 廣播間隔（秒） |
 | `max_write_buffer` | `int` | 每條連線尚未送出的資料上限（bytes）。超過代表對方太久沒讀，會**主動斷線**並觸發 `peer_left` |
+| `heartbeat_interval` | `float` | 心跳間隔（秒） |
+| `heartbeat_timeout` | `float` | 連續幾秒沒收到對方任何資料（含心跳）就判定斷線。必須大於 `heartbeat_interval`，否則 `ValueError` |
 
 #### 屬性
 
@@ -139,7 +141,7 @@ await pool.start()
 | :--- | :--- | :--- |
 | `add_data_handler(handler)` | `DataHandler = Callable[[PlayerId, bytes], None]` | 收到某個 peer 的資料。**bytes 是 TCP 串流的任意片段**，可能半包或黏包，由 streaming 負責 framing |
 | `add_peer_joined_handler(handler)` | `PeerHandler = Callable[[PlayerId], None]` | 與某 peer 的 TCP 連線建立且 handshake 完成 |
-| `add_peer_left_handler(handler)` | `PeerHandler = Callable[[PlayerId], None]` | 與某 peer 的連線斷開（對方關閉、網路中斷） |
+| `add_peer_left_handler(handler)` | `PeerHandler = Callable[[PlayerId], None]` | 與某 peer 的連線斷開，見下方「斷線偵測」 |
 
 保證：
 
@@ -147,6 +149,21 @@ await pool.start()
 - 同一個 peer 在 `joined` 之後才會有 `data`，`left` 之後不再有 `data`。
 - 兩個節點之間只會有一條連線：雙方同時互連時，會保留由 `peer_id` 較小一方發起的那條，
   且不會重複觸發 `joined` / `left`。
+- 同一個 peer 的 `joined` 與 `left` 一定**交替出現**，不會連續收到兩次 `left`；自己 `stop()` 不觸發 `left`。
+
+### 斷線偵測
+
+| 情況 | 多久收到 `peer_left` |
+| :--- | :--- |
+| 對方程式正常結束、當掉、被強制結束 | 立刻（作業系統會關閉連線） |
+| 對方電腦斷電、Wi-Fi 中斷、休眠、程式卡死 | 最多約 `heartbeat_timeout`（預設 10 秒） |
+| 對方太久沒讀資料、未送出資料超過 `max_write_buffer` | 立刻 |
+| 網路短暫中斷，不到 `heartbeat_timeout` | **不會**觸發；TCP 自動重送，資料只是晚到 |
+
+- `peer_left` 是**每條連線各自判斷**的。斷線的那台也會對所有人收到 `peer_left`。
+- 被判定斷線後，如果對方網路恢復，discovery 會**自動重新連上並再發一次 `joined`**。
+  所以同一個 peer_id 可能出現「`left` → `joined` → `left`」。遊戲中不支援重連，
+  由 core 拒絕重新加入的人並忽略它之後的 `left`（見 #8）。
 
 ## 運作方式（給好奇的人）
 
@@ -155,7 +172,10 @@ await pool.start()
    由 `peer_id` 較小的一方主動用 TCP 連線。
 2. **Handshake**：TCP 連上後雙方互送 `b"P2PH" + 2-byte 長度 + JSON {"peer_id", "room", "port"}`，
    驗證通過才算 `joined`。
-3. **之後**連線上只傳上層給的 raw bytes，p2p 不加任何 header。
+3. **之後**連線上傳 p2p frame：`1-byte type + 4-byte length + payload`。`DATA`（0x01）的 payload
+   是上層給的 raw bytes（大資料會切成每塊最多 64 KiB），`PING`（0x02）是心跳、payload 為空。
+   心跳每 `heartbeat_interval` 秒送一次；收到任何 frame 都算「對方還活著」。
+   上層只會拿到 `DATA` 的內容，看不到 frame 與心跳。
 
 以上格式只在 p2p 內部使用，與 [protocol.md](../../../docs/protocol.md) 的 streaming 封包無關。
 
@@ -209,6 +229,6 @@ uv run python -m pretend2paint.p2p --help     # 所有參數
 
 - [x] 寫入的背壓：`drain()` 與 `max_write_buffer`
 - [ ] 斷線自動重連（目前靠 discovery 再次公告後重新連上，會得到新的 `joined`）
-- [ ] Heartbeat：對方當機或網路突然中斷時目前可能很久才收到 `peer_left`（待 #8 決定需要的偵測時間）
+- [x] Heartbeat：2 秒一次、10 秒沒回應判定斷線（#8 核准）
 - [ ] Discovery 是否帶房間資訊 / 暱稱（待 #7）
 - [ ] 實機多台電腦、跨作業系統（Windows / macOS）的區網測試：用上面的實機測試工具

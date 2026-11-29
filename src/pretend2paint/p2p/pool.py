@@ -1,7 +1,8 @@
 """TCP full-mesh connection pool。
 
 每兩個節點之間維持一條 TCP 連線。連線建立後先互送 `Hello`（handshake）確認
-peer_id 與 room，之後連線上只傳上層（streaming）送下來的 raw bytes。
+peer_id 與 room，之後連線上傳 p2p frame：`DATA` 包著上層（streaming）送下來的 raw bytes，
+`PING` 是心跳。連續 `heartbeat_timeout` 秒沒收到對方任何 frame 就判定斷線。
 """
 
 import asyncio
@@ -21,19 +22,28 @@ from .config import (
     DEFAULT_TCP_PORT,
     DISCOVERY_INTERVAL,
     HANDSHAKE_TIMEOUT,
+    HEARTBEAT_INTERVAL,
+    HEARTBEAT_TIMEOUT,
+    MAX_FRAME_SIZE,
     MAX_WRITE_BUFFER,
-    READ_CHUNK_SIZE,
 )
 from .discovery import Discovery
 from .messages import (
+    FRAME_DATA,
+    FRAME_HEADER_SIZE,
+    FRAME_PING,
     HANDSHAKE_HEADER_SIZE,
     Announcement,
     Hello,
     MessageError,
     decode_hello,
+    encode_frame_header,
     encode_hello,
+    parse_frame_header,
     parse_hello_header,
 )
+
+_PING_FRAME = encode_frame_header(FRAME_PING, 0)
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +72,9 @@ class _Connection:
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
     outbound: bool
+    last_rx: float = 0.0
     task: asyncio.Task[None] | None = field(default=None)
+    heartbeat: asyncio.Task[None] | None = field(default=None)
 
 
 class ConnectionPool:
@@ -81,6 +93,11 @@ class ConnectionPool:
         discovery_targets: announcement 送往的 `(host, port)`；預設為區網廣播。
         discovery_interval: 廣播間隔（秒）。
         max_write_buffer: 每條連線尚未送出的資料上限（bytes），超過就斷開該連線。
+        heartbeat_interval: 心跳間隔（秒）。
+        heartbeat_timeout: 連續幾秒沒收到對方任何資料就判定斷線；必須大於 `heartbeat_interval`。
+
+    Raises:
+        ValueError: 心跳參數不合理。
     """
 
     def __init__(
@@ -95,9 +112,15 @@ class ConnectionPool:
         discovery_targets: Sequence[tuple[str, int]] | None = None,
         discovery_interval: float = DISCOVERY_INTERVAL,
         max_write_buffer: int = MAX_WRITE_BUFFER,
+        heartbeat_interval: float = HEARTBEAT_INTERVAL,
+        heartbeat_timeout: float = HEARTBEAT_TIMEOUT,
     ) -> None:
+        if heartbeat_interval <= 0 or heartbeat_timeout <= heartbeat_interval:
+            raise ValueError("need 0 < heartbeat_interval < heartbeat_timeout")
         self._peer_id: PlayerId = peer_id or uuid.uuid4().hex
         self._max_write_buffer = max_write_buffer
+        self._heartbeat_interval = heartbeat_interval
+        self._heartbeat_timeout = heartbeat_timeout
         self._room = room
         self._host = host
         self._port = port
@@ -194,7 +217,8 @@ class ConnectionPool:
         self._conns.clear()
         for conn in conns:
             conn.writer.close()
-        tasks = [c.task for c in conns if c.task is not None] + list(self._background)
+        tasks = [t for c in conns for t in (c.task, c.heartbeat) if t is not None]
+        tasks += list(self._background)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -303,7 +327,14 @@ class ConnectionPool:
         if conn.writer.is_closing():
             logger.warning("drop %d bytes to %s: connection closing", len(data), conn.peer_id)
             return
-        conn.writer.write(data)
+        view = memoryview(data).cast("B")
+        for start in range(0, len(view), MAX_FRAME_SIZE):
+            chunk = view[start : start + MAX_FRAME_SIZE]
+            conn.writer.write(encode_frame_header(FRAME_DATA, len(chunk)))
+            conn.writer.write(chunk)
+        self._check_buffer(conn)
+
+    def _check_buffer(self, conn: _Connection) -> None:
         pending = conn.writer.transport.get_write_buffer_size()
         if pending > self._max_write_buffer:
             # 對方太久沒讀（當機或卡住），斷線保護記憶體；read loop 會觸發 peer_left
@@ -374,28 +405,56 @@ class ConnectionPool:
             logger.debug("replace duplicate connection to %s", pid)
             self._conns[pid] = conn
             existing.writer.close()
-            conn.task = asyncio.create_task(self._read_loop(conn), name=f"p2p-read-{pid}")
+            self._start_tasks(conn)
             return pid
         self._conns[pid] = conn
-        conn.task = asyncio.create_task(self._read_loop(conn), name=f"p2p-read-{pid}")
+        self._start_tasks(conn)
         logger.info("peer joined: %s (%s)", pid, "outbound" if conn.outbound else "inbound")
         self._emit(self._joined_handlers, pid)
         return pid
 
+    def _start_tasks(self, conn: _Connection) -> None:
+        pid = conn.peer_id
+        conn.last_rx = asyncio.get_running_loop().time()
+        conn.task = asyncio.create_task(self._read_loop(conn), name=f"p2p-read-{pid}")
+        conn.heartbeat = asyncio.create_task(self._heartbeat_loop(conn), name=f"p2p-hb-{pid}")
+
+    async def _heartbeat_loop(self, conn: _Connection) -> None:
+        """定期送 PING，並在太久沒收到任何資料時中斷連線（read loop 會觸發 peer_left）。"""
+        loop = asyncio.get_running_loop()
+        while not conn.writer.is_closing():
+            idle = loop.time() - conn.last_rx
+            if idle > self._heartbeat_timeout:
+                logger.warning("peer %s silent for %.1fs, disconnecting", conn.peer_id, idle)
+                conn.writer.transport.abort()
+                return
+            conn.writer.write(_PING_FRAME)
+            self._check_buffer(conn)
+            await asyncio.sleep(min(self._heartbeat_interval, self._heartbeat_timeout - idle))
+
     async def _read_loop(self, conn: _Connection) -> None:
+        loop = asyncio.get_running_loop()
         try:
             while True:
-                chunk = await conn.reader.read(READ_CHUNK_SIZE)
-                if not chunk:
-                    break
+                frame_type, length = parse_frame_header(
+                    await conn.reader.readexactly(FRAME_HEADER_SIZE)
+                )
+                payload = await conn.reader.readexactly(length) if length else b""
+                conn.last_rx = loop.time()
+                if frame_type != FRAME_DATA or not payload:
+                    continue
                 for handler in list(self._data_handlers):
                     try:
-                        handler(conn.peer_id, chunk)
+                        handler(conn.peer_id, payload)
                     except Exception:
                         logger.exception("data handler failed for peer %s", conn.peer_id)
-        except (OSError, asyncio.IncompleteReadError) as exc:
+        except asyncio.IncompleteReadError:
+            logger.info("connection to %s closed", conn.peer_id)
+        except (OSError, MessageError) as exc:
             logger.info("connection to %s lost: %s", conn.peer_id, exc)
         finally:
+            if conn.heartbeat is not None and conn.heartbeat is not asyncio.current_task():
+                conn.heartbeat.cancel()
             conn.writer.close()
             # 只有仍是目前那條連線時才算離開（被重複連線取代的不算）
             if self._conns.get(conn.peer_id) is conn:
