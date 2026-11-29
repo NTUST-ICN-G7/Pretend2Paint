@@ -39,6 +39,10 @@ class MockConnectionPool:
         self.broadcasted.append(data)
 
 
+GAME = {"match_id": "m1", "attempt_id": 1}
+DRAWING = {"strokes": [{"color": "#000000", "width": 0.01, "points": [[0.1, 0.2]]}]}
+
+
 def decode_one(data: bytes):
     decoder = StreamPacketDecoder()
     decoder.feed_data(data)
@@ -97,6 +101,13 @@ class TestEncodeDecode(unittest.TestCase):
                 "ROOM_STATE": 0x0B,
                 "UPDATE_CONFIG": 0x0C,
                 "START_GAME": 0x0D,
+                "NEXT_ROUND": 0x0E,
+                "REVIEW_ITEM": 0x0F,
+                "REVIEW_FLAG": 0x10,
+                "GALLERY": 0x11,
+                "VOTE_RESULT": 0x12,
+                "SPY_GALLERY": 0x13,
+                "GAME_OVER": 0x14,
             },
             {member.name: member.value for member in PacketType},
         )
@@ -282,9 +293,10 @@ class TestManagerReceive(unittest.TestCase):
         got = []
         manager.register_handler(PacketType.VOTE, boom)
         manager.register_handler(PacketType.VOTE, lambda p, d: got.append(d))
+        vote = GAME | {"label": "D1"}
         with self.assertLogs("pretend2paint.streaming.manager", level="ERROR"):
-            manager.handle_incoming_data("p", StreamPacket.encode(PacketType.VOTE, {"target": "x"}))
-        self.assertEqual(got, [{"target": "x"}])
+            manager.handle_incoming_data("p", StreamPacket.encode(PacketType.VOTE, vote))
+        self.assertEqual(got, [vote])
 
     def test_bad_data_does_not_raise_and_connection_recovers(self):
         bad = raw_packet(PacketType.SPY_SELECT_REF, b"\xff")
@@ -328,11 +340,18 @@ class TestManagerSend(unittest.TestCase):
         calls = [
             lambda t: self.manager.send_draw_stroke(t, {}),
             lambda t: self.manager.send_spy_selection(t, 0),
-            lambda t: self.manager.send_canvas_snapshot(t, "img"),
-            lambda t: self.manager.send_deal_word(t, "西瓜"),
-            lambda t: self.manager.send_spy_reference(t, "img"),
-            lambda t: self.manager.send_vote(t, "bob"),
-            lambda t: self.manager.send_spy_guess(t, "西瓜"),
+            lambda t: self.manager.send_canvas_snapshot(t, DRAWING, **GAME),
+            lambda t: self.manager.send_deal_word(t, "西瓜", role="spy", **GAME),
+            lambda t: self.manager.send_spy_reference(t, DRAWING, **GAME),
+            lambda t: self.manager.send_vote(t, "D1", **GAME),
+            lambda t: self.manager.send_spy_guess(t, "西瓜", **GAME),
+            lambda t: self.manager.send_next_round(t, **GAME),
+            lambda t: self.manager.send_review_item(
+                t, label="D1", drawing=DRAWING, index=1, total=4, flags_left=1, **GAME
+            ),
+            lambda t: self.manager.send_review_flag(t, "D1", **GAME),
+            lambda t: self.manager.send_gallery(t, [], safe_label=None, options=[], **GAME),
+            lambda t: self.manager.send_spy_gallery(t, [], **GAME),
         ]
         for call in calls:
             with self.subTest(call=call):
@@ -342,39 +361,124 @@ class TestManagerSend(unittest.TestCase):
                     call("host")  # 不可把字串當成 peer 清單
         self.assertEqual(self.pool.sent, [])
 
-    def test_deal_word_and_spy_reference_need_exactly_one_target(self):
-        with self.assertRaises(ValueError):
-            self.manager.send_deal_word(["a", "b"], "西瓜")
-        with self.assertRaises(ValueError):
-            self.manager.send_spy_reference(["a", "b"], "img")
+    def test_secret_packets_need_exactly_one_target(self):
+        calls = [
+            lambda t: self.manager.send_deal_word(t, "西瓜", role="civilian", **GAME),
+            lambda t: self.manager.send_spy_reference(t, DRAWING, **GAME),
+            lambda t: self.manager.send_review_item(
+                t, label="D1", drawing=DRAWING, index=1, total=4, flags_left=1, **GAME
+            ),
+            lambda t: self.manager.send_gallery(t, [], safe_label=None, options=[], **GAME),
+            lambda t: self.manager.send_spy_gallery(t, [], **GAME),
+        ]
+        for call in calls:
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call(["a", "b"])
         self.assertEqual(self.pool.sent, [])
 
-    def test_spy_selection_payload_is_index_not_author(self):
-        self.manager.send_spy_selection(["host"], 2)
-        self.assertEqual(self.sent_to("host"), [(PacketType.SPY_SELECT_REF, {"index": 2})])
-
-    def test_deal_word_payload_has_no_role_fields(self):
-        self.manager.send_deal_word(["a"], "兩個字的水果")
-        self.assertEqual(self.sent_to("a"), [(PacketType.DEAL_WORD, {"text": "兩個字的水果"})])
-
-    def test_spy_reference_payload_has_no_author(self):
-        self.manager.send_spy_reference(["spy"], "img")
-        self.assertEqual(self.sent_to("spy"), [(PacketType.SPY_REFERENCE, {"image": "img"})])
-
-    def test_canvas_snapshot_optional_fields(self):
-        self.manager.send_canvas_snapshot(["host"], "img")
-        self.manager.send_canvas_snapshot(["a"], "img", author="bob", index=1, marked=True)
-        self.assertEqual(self.sent_to("host")[0][1], {"image": "img"})
+    def test_deal_word_payload(self):
+        self.manager.send_deal_word(["a"], "兩個字的水果", role="civilian", **GAME)
         self.assertEqual(
-            self.sent_to("a")[0][1], {"image": "img", "author": "bob", "index": 1, "marked": True}
+            self.sent_to("a"),
+            [(PacketType.DEAL_WORD, GAME | {"role": "civilian", "text": "兩個字的水果"})],
         )
 
-    def test_vote_and_spy_guess(self):
-        self.manager.send_vote(["host"], "bob")
-        self.manager.send_spy_guess(["host"], "西瓜")
+    def test_deal_word_rejects_unknown_role(self):
+        with self.assertRaises(ValueError):
+            self.manager.send_deal_word(["a"], "西瓜", role="admin", **GAME)
+
+    def test_spy_reference_payload_has_no_author(self):
+        self.manager.send_spy_reference(["spy"], DRAWING, **GAME)
+        self.assertEqual(
+            self.sent_to("spy"), [(PacketType.SPY_REFERENCE, GAME | {"drawing": DRAWING})]
+        )
+
+    def test_canvas_snapshot_payload(self):
+        self.manager.send_canvas_snapshot(["host"], DRAWING, **GAME)
+        self.assertEqual(
+            self.sent_to("host"), [(PacketType.CANVAS_SNAPSHOT, GAME | {"drawing": DRAWING})]
+        )
+
+    def test_vote_is_anonymous_label_and_can_abstain(self):
+        self.manager.send_vote(["host"], "D2", **GAME)
+        self.manager.send_vote(["host"], None, **GAME)
         self.assertEqual(
             self.sent_to("host"),
-            [(PacketType.VOTE, {"target": "bob"}), (PacketType.SPY_GUESS, {"guess": "西瓜"})],
+            [
+                (PacketType.VOTE, GAME | {"label": "D2"}),
+                (PacketType.VOTE, GAME | {"label": None}),
+            ],
+        )
+
+    def test_spy_guess_and_next_round_and_review_flag(self):
+        self.manager.send_spy_guess(["host"], "西瓜", **GAME)
+        self.manager.send_next_round(["host"], **GAME)
+        self.manager.send_review_flag(["host"], "D3", **GAME)
+        self.assertEqual(
+            self.sent_to("host"),
+            [
+                (PacketType.SPY_GUESS, GAME | {"text": "西瓜"}),
+                (PacketType.NEXT_ROUND, GAME),
+                (PacketType.REVIEW_FLAG, GAME | {"label": "D3"}),
+            ],
+        )
+
+    def test_review_item_gallery_and_spy_gallery_payloads(self):
+        items = [{"label": "D1", "drawing": DRAWING}]
+        self.manager.send_review_item(
+            ["a"], label="D1", drawing=DRAWING, index=1, total=4, flags_left=2, **GAME
+        )
+        self.manager.send_gallery(["a"], items, safe_label="D1", options=["D1"], **GAME)
+        self.manager.send_spy_gallery(["spy"], items, **GAME)
+        self.assertEqual(
+            self.sent_to("a"),
+            [
+                (
+                    PacketType.REVIEW_ITEM,
+                    GAME
+                    | {"label": "D1", "drawing": DRAWING, "index": 1, "total": 4, "flags_left": 2},
+                ),
+                (
+                    PacketType.GALLERY,
+                    GAME | {"items": items, "safe_label": "D1", "options": ["D1"]},
+                ),
+            ],
+        )
+        self.assertEqual(self.sent_to("spy"), [(PacketType.SPY_GALLERY, GAME | {"items": items})])
+
+    def test_anonymous_packets_refuse_author_fields_before_sending(self):
+        leaky = [{"label": "D1", "drawing": DRAWING, "author": "bob"}]
+        with self.assertRaises(ValueError):
+            self.manager.send_gallery(["a"], leaky, safe_label=None, options=[], **GAME)
+        with self.assertRaises(ValueError):
+            self.manager.send_spy_gallery(["spy"], leaky, **GAME)
+        self.assertEqual(self.pool.sent, [])
+
+    def test_send_rejects_bad_game_ids_and_field_types(self):
+        with self.assertRaises(ValueError):
+            self.manager.send_vote(["host"], "D1", match_id="m", attempt_id=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.manager.send_vote(["host"], 5, **GAME)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.manager.send_canvas_snapshot(["host"], "not-an-object", **GAME)  # type: ignore[arg-type]
+        self.assertEqual(self.pool.sent, [])
+
+    def test_broadcast_vote_result_and_game_over(self):
+        self.manager.broadcast_vote_result(status="done", **GAME)
+        self.manager.broadcast_game_over(reason="finished", ranking=[["a", 10, 1]])
+        first, second = self.pool.broadcasted
+        self.assertEqual(decode_one(first), (PacketType.VOTE_RESULT, GAME | {"status": "done"}))
+        self.assertEqual(
+            decode_one(second),
+            (PacketType.GAME_OVER, {"reason": "finished", "ranking": [["a", 10, 1]]}),
+        )
+
+    def test_deprecated_packets_still_send(self):
+        self.manager.send_spy_selection(["host"], 2)
+        self.manager.send_draw_stroke(["host"], {"x": 1})
+        self.assertEqual(
+            self.sent_to("host"),
+            [(PacketType.SPY_SELECT_REF, {"index": 2}), (PacketType.DRAW_STROKE, {"x": 1})],
         )
 
     def test_broadcast_round_state_accepts_phase_enum(self):
@@ -409,7 +513,13 @@ class TestManagerSend(unittest.TestCase):
         """ADR 0005：只有 BROADCAST_TYPES 可以廣播。"""
         self.assertEqual(
             BROADCAST_TYPES,
-            {PacketType.ROUND_STATE_SYNC, PacketType.ROUND_RESULT, PacketType.ROOM_STATE},
+            {
+                PacketType.ROUND_STATE_SYNC,
+                PacketType.ROUND_RESULT,
+                PacketType.ROOM_STATE,
+                PacketType.VOTE_RESULT,
+                PacketType.GAME_OVER,
+            },
         )
         for packet_type in PACKET_TYPES - BROADCAST_TYPES:
             with self.subTest(packet_type=packet_type), self.assertRaises(ValueError):
@@ -426,7 +536,17 @@ class TestEndToEnd(unittest.TestCase):
             PacketType.ROUND_RESULT, lambda peer, data: got.append((peer, data))
         )
         scores = {"alice": 8, "bob": -3}
-        drawings = [{"drawing_index": 1, "author_name": "Bob", "votes": 2, "marked": False}]
+        meta = {"deltas": {"alice": 8, "bob": -3}, "completed_rounds": 1, **GAME}
+        drawings = [
+            {
+                "drawing_index": 1,
+                "author_name": "Bob",
+                "votes": 2,
+                "marked": False,
+                "drawing": DRAWING,
+                "flagged": False,
+            }
+        ]
         violations = [{"player_id": "eve", "name": "Eve", "strikes": 2, "penalty": -15}]
 
         host.broadcast_round_result(
@@ -440,12 +560,20 @@ class TestEndToEnd(unittest.TestCase):
             drawings=drawings,
             violations=violations,
             removed_players=["eve"],
+            **meta,
         )
         host.broadcast_round_result(
-            "bob", "西瓜", scores, outcome="escaped", hint="兩個字的水果", drawings=[]
+            "bob", "西瓜", scores, outcome="escaped", hint="兩個字的水果", drawings=[], **meta
         )
         host.broadcast_round_result(
-            None, None, scores, outcome="void", violations=violations, removed_players=["eve"]
+            None,
+            None,
+            scores,
+            outcome="void",
+            violations=violations,
+            removed_players=["eve"],
+            void_reason="reference",
+            **meta,
         )
         host.broadcast_round_result("bob", "西瓜", scores)
 
@@ -463,6 +591,8 @@ class TestEndToEnd(unittest.TestCase):
             "drawings": drawings,
             "violations": violations,
             "removed_players": ["eve"],
+            "void_reason": None,
+            **meta,
         }
         self.assertEqual(
             got,
@@ -487,6 +617,8 @@ class TestEndToEnd(unittest.TestCase):
                         "scores": scores,
                         "violations": violations,
                         "removed_players": ["eve"],
+                        "void_reason": "reference",
+                        **meta,
                     },
                 ),
                 ("host", {"spy": "bob", "answer": "西瓜", "scores": scores}),
@@ -498,25 +630,56 @@ class TestEndToEnd(unittest.TestCase):
         manager = StreamManager(pool)
         got = []
         manager.register_handler(PacketType.ROUND_RESULT, lambda peer, data: got.append(data))
+        meta = {"deltas": {}, "completed_rounds": 1, **GAME}
         with self.assertRaises(ValueError):
-            manager.broadcast_round_result("bob", "西瓜", {}, outcome="void")
+            manager.broadcast_round_result("bob", "西瓜", {}, outcome="void", **meta)
         with self.assertRaises(ValueError):
-            manager.broadcast_round_result("bob", "西瓜", {}, outcome="unknown")
+            manager.broadcast_round_result("bob", "西瓜", {}, outcome="unknown", **meta)
         with self.assertRaises(ValueError):
             manager.broadcast_round_result("bob", "西瓜", {}, hint="水果")
+        with self.assertRaises(ValueError):  # 結算沒帶場次編號等欄位
+            manager.broadcast_round_result(None, None, {}, outcome="void", void_reason="reference")
+        with self.assertRaises(ValueError):  # 作廢沒有原因
+            manager.broadcast_round_result(None, None, {}, outcome="void", **meta)
         self.assertEqual(pool.broadcasted, [])
 
-        payload = {"outcome": "void", "scores": {}, "violations": [], "removed_players": []}
+        payload = {
+            "outcome": "void",
+            "scores": {},
+            "violations": [],
+            "removed_players": [],
+            "void_reason": "disconnect",
+            **meta,
+        }
         for malformed in (
             payload | {"outcome": "unknown"},
             payload | {"spy": "bob"},
             payload | {"removed_players": None},
             payload | {"outcome": "tie"},
+            payload | {"void_reason": "other"},
+            payload | {"void_reason": None},
+            payload | {"deltas": {"a": True}},
+            payload | {"completed_rounds": "1"},
+            payload | {"attempt_id": True},
         ):
             manager.handle_incoming_data(
                 "host", StreamPacket.encode(PacketType.ROUND_RESULT, malformed)
             )
         self.assertEqual(got, [])
+
+    def test_regular_round_result_requires_drawing_and_flagged(self):
+        manager = StreamManager(MockConnectionPool())
+        base = {"drawing_index": 1, "author_name": "Bob", "votes": 0}
+        with self.assertRaises(ValueError):
+            manager.broadcast_round_result(
+                "bob", "x", {}, outcome="escaped", hint="h", drawings=[base],
+                deltas={}, completed_rounds=1, **GAME,
+            )  # fmt: skip
+        with self.assertRaises(ValueError):  # 非作廢局的 void_reason 必須是 None
+            manager.broadcast_round_result(
+                "bob", "x", {}, outcome="escaped", hint="h", drawings=[],
+                deltas={}, completed_rounds=1, void_reason="reference", **GAME,
+            )  # fmt: skip
 
     def test_host_deals_word_and_player_receives_it(self):
         """房主送出的 bytes 餵進玩家的 StreamManager，玩家的 handler 會收到。"""
@@ -525,12 +688,124 @@ class TestEndToEnd(unittest.TestCase):
         got = []
         player.register_handler(PacketType.DEAL_WORD, lambda peer, data: got.append((peer, data)))
 
-        host.send_deal_word(["player"], "西瓜")
+        host.send_deal_word(["player"], "西瓜", role="civilian", **GAME)
         ((_, data),) = host_pool.sent
         player.handle_incoming_data("host", data[:4])
         player.handle_incoming_data("host", data[4:])
 
-        self.assertEqual(got, [("host", {"text": "西瓜"})])
+        self.assertEqual(got, [("host", GAME | {"role": "civilian", "text": "西瓜"})])
+
+
+class TestGamePacketReceive(unittest.TestCase):
+    """接收端會丟棄缺欄位、型別錯或帶了作者的遊戲封包，之後的好封包照常處理。"""
+
+    ITEMS = [{"label": "D1", "drawing": DRAWING}]
+    VALID = {
+        PacketType.CANVAS_SNAPSHOT: GAME | {"drawing": DRAWING},
+        PacketType.DEAL_WORD: GAME | {"role": "spy", "text": "提示"},
+        PacketType.SPY_REFERENCE: GAME | {"drawing": DRAWING},
+        PacketType.VOTE: GAME | {"label": None},
+        PacketType.SPY_GUESS: GAME | {"text": "西瓜"},
+        PacketType.NEXT_ROUND: GAME,
+        PacketType.REVIEW_ITEM: GAME
+        | {"label": "D1", "drawing": DRAWING, "index": 1, "total": 4, "flags_left": 0},
+        PacketType.REVIEW_FLAG: GAME | {"label": "D1"},
+        PacketType.GALLERY: GAME | {"items": ITEMS, "safe_label": None, "options": ["D1"]},
+        PacketType.VOTE_RESULT: GAME | {"status": "done"},
+        PacketType.SPY_GALLERY: GAME | {"items": ITEMS},
+        PacketType.GAME_OVER: {"reason": "finished", "ranking": []},
+    }
+
+    def deliver(self, packet_type, *payloads):
+        manager = StreamManager(MockConnectionPool())
+        got = []
+        manager.register_handler(packet_type, lambda peer, data: got.append(data))
+        for payload in payloads:
+            manager.handle_incoming_data("host", StreamPacket.encode(packet_type, payload))
+        return got
+
+    def test_valid_packets_are_delivered(self):
+        for packet_type, payload in self.VALID.items():
+            with self.subTest(packet_type=packet_type):
+                self.assertEqual(self.deliver(packet_type, payload), [payload])
+
+    def test_every_new_type_is_covered(self):
+        new = set(PACKET_TYPES) - {
+            PacketType.DRAW_STROKE,
+            PacketType.SPY_SELECT_REF,
+            PacketType.ROUND_STATE_SYNC,
+            PacketType.ROUND_RESULT,
+            PacketType.JOIN_ROOM,
+            PacketType.ROOM_STATE,
+            PacketType.UPDATE_CONFIG,
+            PacketType.START_GAME,
+        }
+        self.assertEqual(new, set(self.VALID))
+
+    def test_missing_field_or_game_id_is_dropped(self):
+        for packet_type, payload in self.VALID.items():
+            for key in payload:
+                with self.subTest(packet_type=packet_type, missing=key):
+                    self.assertEqual(
+                        self.deliver(packet_type, {k: v for k, v in payload.items() if k != key}),
+                        [],
+                    )
+
+    def test_bad_game_ids_are_dropped(self):
+        for packet_type, payload in self.VALID.items():
+            if "match_id" not in payload:
+                continue
+            for bad in ({"match_id": 1}, {"attempt_id": "1"}, {"attempt_id": True}):
+                with self.subTest(packet_type=packet_type, bad=bad):
+                    self.assertEqual(self.deliver(packet_type, payload | bad), [])
+
+    def test_bad_field_types_are_dropped(self):
+        bad = [
+            (PacketType.CANVAS_SNAPSHOT, {"drawing": "png"}),
+            (PacketType.DEAL_WORD, {"role": "admin"}),
+            (PacketType.DEAL_WORD, {"text": 1}),
+            (PacketType.VOTE, {"label": 3}),
+            (PacketType.SPY_GUESS, {"text": None}),
+            (PacketType.REVIEW_ITEM, {"index": True}),
+            (PacketType.REVIEW_ITEM, {"label": 1}),
+            (PacketType.REVIEW_FLAG, {"label": None}),
+            (PacketType.GALLERY, {"options": "D1"}),
+            (PacketType.GALLERY, {"safe_label": 1}),
+            (PacketType.GALLERY, {"items": [{"label": "D1"}]}),
+            (PacketType.SPY_GALLERY, {"items": "x"}),
+            (PacketType.VOTE_RESULT, {"status": 1}),
+            (PacketType.GAME_OVER, {"ranking": {}}),
+            (PacketType.GAME_OVER, {"reason": 1}),
+        ]
+        for packet_type, change in bad:
+            with self.subTest(packet_type=packet_type, change=change):
+                self.assertEqual(self.deliver(packet_type, self.VALID[packet_type] | change), [])
+
+    def test_anonymous_packets_drop_author_and_role_fields(self):
+        leak = {"author": "bob"}
+        for packet_type in (
+            PacketType.SPY_REFERENCE,
+            PacketType.REVIEW_ITEM,
+            PacketType.GALLERY,
+            PacketType.SPY_GALLERY,
+        ):
+            with self.subTest(packet_type=packet_type):
+                self.assertEqual(self.deliver(packet_type, self.VALID[packet_type] | leak), [])
+                self.assertEqual(
+                    self.deliver(packet_type, self.VALID[packet_type] | {"role": "spy"}), []
+                )
+        leaky_item = [{"label": "D1", "drawing": DRAWING, "author": "bob"}]
+        self.assertEqual(
+            self.deliver(PacketType.SPY_GALLERY, GAME | {"items": leaky_item}),
+            [],
+        )
+
+    def test_bad_packet_does_not_block_following_good_one(self):
+        good = self.VALID[PacketType.VOTE]
+        self.assertEqual(
+            self.deliver(PacketType.VOTE, good | {"label": 1}, good),
+            [good],
+        )
 
 
 if __name__ == "__main__":
