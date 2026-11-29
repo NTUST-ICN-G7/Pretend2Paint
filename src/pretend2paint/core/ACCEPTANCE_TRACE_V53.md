@@ -14,9 +14,9 @@ verified matching test in this audit. A passing rules test says nothing about UI
 | NOT TESTED | 54 |
 | PARTIAL (#23) | 6 |
 | PARTIAL (candidate) | 32 |
-| PARTIAL (existing) | 8 |
+| PARTIAL (existing) | 7 |
 | PASS (#23) | 10 |
-| PASS (candidate) | 32 |
+| PASS (candidate) | 33 |
 | PASS (existing) | 9 |
 
 ## US-01 — Lobby / 大廳與開始
@@ -56,7 +56,7 @@ verified matching test in this audit. A passing rules test says nothing about UI
 | [03-03](USER_STORIES.md#L64) | A+UI | NOT TESTED | No matching verified test. |
 | [03-04](USER_STORIES.md#L65) | A | NOT TESTED | No matching verified test. |
 | [03-05](USER_STORIES.md#L66) | A | NOT TESTED | No matching verified test. |
-| [03-06](USER_STORIES.md#L67) | B | PARTIAL (existing) | `tests/core/test_part_b_updated_rules.py::test_blank_drawings_independent_objects` Blank factory tested; proposed common.BLANK_DRAWING and deadline pending. |
+| [03-06](USER_STORIES.md#L67) | B | PASS (candidate) | `tests/core/test_part_b_v53_candidate.py::test_complete_drawings_reuses_common_type_and_preserves_submissions` |
 | [03-07](USER_STORIES.md#L68) | A | NOT TESTED | No matching verified test. |
 | [03-08](USER_STORIES.md#L69) | A+B | NOT TESTED | No matching verified test. |
 

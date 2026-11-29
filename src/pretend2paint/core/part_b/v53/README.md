@@ -18,6 +18,7 @@ assert settlement.state.progress.attempts_settled == 1
 
 | Entry point | Caller contract |
 | --- | --- |
+| `complete_drawings` | Provide the eligible author list and server-accepted `common.types.Drawing` values. Missing authors receive `common.types.BLANK_DRAWING`; an explicit blank submission stays a submission. |
 | `resolve_ballots` / `guess_required` | Provide a trusted roster, spy, safe author, and final voter → author map. `None` represents explicit abstention. A must validate the sender and lock the first accepted ballot or abstention. |
 | `plan_review` | Call once per match and attempt using the trusted drawing-to-author map and last committed active ledger. Pass a seeded RNG in tests. The plan is server-private. |
 | `review_round` | Supply the same plan, trusted current IDs, drawing mapping, ledger, and received reports. It produces pending records and penalties with no random draws. A validates the current step and translates public labels to private drawing IDs. |
@@ -29,8 +30,9 @@ These calls are synchronous on the server's Core event loop and raise `RuleError
 for inconsistent rule inputs or stale attempts. The candidate uses
 `common.types.PlayerId` and the existing `ScoreRules` coefficient field names.
 The 4–10 bounds apply to candidate voting, review and settlement. Runtime lobby
-settings, common phase/drawing types, moderation disclosure and packets remain
-with the corresponding module owners. Candidate settlement statuses are internal.
+settings, phase scheduling, moderation disclosure and packets remain with the
+corresponding module owners. Drawing completion uses the shared types merged
+through #15. Candidate settlement statuses are internal.
 
 The finite reference model applies the design's score table independently of the
 implementation. The state tests check the committed snapshot after each event,

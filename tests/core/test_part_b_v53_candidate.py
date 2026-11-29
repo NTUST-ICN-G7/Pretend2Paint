@@ -7,6 +7,7 @@ from random import Random
 
 import pytest
 
+from pretend2paint.common.types import BLANK_DRAWING, Drawing, Stroke
 from pretend2paint.core.part_b import (
     AuthorRecord,
     ModerationLedger,
@@ -15,6 +16,7 @@ from pretend2paint.core.part_b import (
     RuleError,
     ScoreRules,
 )
+from pretend2paint.core.part_b.v53 import complete_drawings
 from pretend2paint.core.part_b.v53.review import plan_review, review_round
 from pretend2paint.core.part_b.v53.rounds import (
     BallotResult,
@@ -332,3 +334,19 @@ def test_review_success_resets_streak_and_rejects_forged_roster_and_quota():
     with pytest.raises(RuleError):
         resolve_review(state, plan, authors, {"p3": ("d1",)})
     assert state.ledger.reviewers["p2"].failure_streak == 2
+
+
+def test_complete_drawings_reuses_common_type_and_preserves_submissions():
+    players = ("p0", "p1", "p2")
+    submitted = {"p0": Drawing((Stroke("#000000", 0.1, ((0.0, 0.0),)),)), "p1": Drawing()}
+    snapshot = complete_drawings(players, submitted)
+    assert snapshot["p0"] is submitted["p0"]
+    assert snapshot["p1"] is submitted["p1"]
+    assert snapshot["p2"] is BLANK_DRAWING
+    assert not snapshot["p0"].is_blank
+    assert snapshot["p1"].is_blank and snapshot["p2"].is_blank
+    assert "p2" not in submitted
+    with pytest.raises(RuleError):
+        complete_drawings(players, {"not-in-round": Drawing()})
+    with pytest.raises(RuleError):
+        complete_drawings(players, {"p1": {}})

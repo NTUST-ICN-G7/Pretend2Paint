@@ -1,5 +1,6 @@
 """Isolated v5.3 rule proposal for review and testing; pending team approval."""
 
+from .drawings import complete_drawings
 from .review import ReviewPlan, ReviewResolution, plan_review, review_round
 from .rounds import (
     BallotResult,
@@ -20,6 +21,7 @@ __all__ = [
     "RoundStatus",
     "VoteOutcome",
     "VoteStatus",
+    "complete_drawings",
     "guess_required",
     "plan_review",
     "resolve_ballots",
