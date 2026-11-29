@@ -5,7 +5,7 @@ from typing import Final
 APP_ID: Final = "pretend2paint"
 """Discovery 與 handshake 用的應用程式識別字，用來忽略其他程式的封包。"""
 
-PROTOCOL_VERSION: Final = 2
+PROTOCOL_VERSION: Final = 3
 """p2p 自己的版本號（handshake / discovery 格式），與 streaming 的封包格式無關。"""
 
 DEFAULT_ROOM: Final = "default"
@@ -52,3 +52,12 @@ DISCOVERY_INTERVAL: Final = 1.0
 
 DISCOVERY_MAX_SIZE: Final = 1024
 """Discovery datagram 的長度上限（bytes）。"""
+
+ROOM_NAME_MAX_LEN: Final = 32
+"""房間名稱的最大字元數。"""
+
+ROOM_TTL: Final = 3.5
+"""RoomBrowser：超過幾秒沒再看到房間公告就從清單移除。"""
+
+QUERY_TIMEOUT: Final = 2.0
+"""RoomBrowser.query()：等開房者回覆的秒數。"""

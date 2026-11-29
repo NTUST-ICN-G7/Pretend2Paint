@@ -36,11 +36,13 @@ from .messages import (
     Announcement,
     Hello,
     MessageError,
+    RoomAd,
     decode_hello,
     encode_frame_header,
     encode_hello,
     parse_frame_header,
     parse_hello_header,
+    validate_room_ad,
 )
 
 _PING_FRAME = encode_frame_header(FRAME_PING, 0)
@@ -133,6 +135,7 @@ class ConnectionPool:
         self._joined_handlers: list[PeerHandler] = []
         self._left_handlers: list[PeerHandler] = []
         self._discovery: Discovery | None = None
+        self._room_ad: RoomAd | None = None
         if discovery:
             targets = discovery_targets or Discovery.default_targets(discovery_port)
             self._discovery = Discovery(
@@ -144,6 +147,25 @@ class ConnectionPool:
                 interval=discovery_interval,
             )
 
+    @classmethod
+    def host_room(
+        cls, name: str, *, peer_id: PlayerId | None = None, **kwargs: Any
+    ) -> ConnectionPool:
+        """建立一個「開房者」的連線池：`room` 設成自己的 peer_id，並公告房間名稱。
+
+        房間 ID 就是開房者的 peer_id（issue #7），其他人用 `RoomBrowser` 看得到這個房間。
+        其餘參數同 `ConnectionPool`（不可再傳 `room`）。
+
+        Raises:
+            ValueError: 房間名稱不合法，或傳了 `room`。
+        """
+        if "room" in kwargs:
+            raise ValueError("host_room() sets room to the host's own peer_id")
+        pid = peer_id or uuid.uuid4().hex
+        pool = cls(pid, room=pid, **kwargs)
+        pool.set_room_info(name)
+        return pool
+
     # ------------------------------------------------------------ properties
     @property
     def peer_id(self) -> PlayerId:
@@ -154,6 +176,38 @@ class ConnectionPool:
     def room(self) -> str:
         """所在的 room 名稱。"""
         return self._room
+
+    @property
+    def is_room_owner(self) -> bool:
+        """自己是不是這個房間的開房者（`room == peer_id`）。"""
+        return self._room == self._peer_id
+
+    @property
+    def room_info(self) -> RoomAd | None:
+        """目前公告的房間資訊；不是開房者或還沒設定時為 `None`。"""
+        return self._room_ad
+
+    def set_room_info(self, name: str, *, open: bool = True, players: int = 0) -> None:
+        """開房者更新 discovery 公告裡的房間資訊（會立刻廣播一次）。
+
+        只放公開資訊。開始遊戲後建議設 `open=False`，名單變動時更新 `players`。
+
+        Raises:
+            ValueError: 不是開房者（`room != peer_id`），或參數不合法。
+        """
+        if not self.is_room_owner:
+            raise ValueError("only the room owner (room == peer_id) can advertise a room")
+        ad = RoomAd(name=name, open=open, players=players)
+        validate_room_ad(ad)
+        self._room_ad = ad
+        if self._discovery is not None:
+            self._discovery.room_ad = ad
+            self._discovery.announce_now()
+
+    @property
+    def discovery_port(self) -> int | None:
+        """UDP discovery 監聽的 port；沒有啟用 discovery 時為 `None`。"""
+        return self._discovery.listen_port if self._discovery is not None else None
 
     @property
     def listen_port(self) -> int:
