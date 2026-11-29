@@ -93,6 +93,10 @@ class TestEncodeDecode(unittest.TestCase):
                 "VOTE": 0x07,
                 "SPY_GUESS": 0x08,
                 "ROUND_RESULT": 0x09,
+                "JOIN_ROOM": 0x0A,
+                "ROOM_STATE": 0x0B,
+                "UPDATE_CONFIG": 0x0C,
+                "START_GAME": 0x0D,
             },
             {member.name: member.value for member in PacketType},
         )
@@ -403,7 +407,10 @@ class TestManagerSend(unittest.TestCase):
 
     def test_secret_packets_cannot_be_broadcast(self):
         """ADR 0005：只有 BROADCAST_TYPES 可以廣播。"""
-        self.assertEqual(BROADCAST_TYPES, {PacketType.ROUND_STATE_SYNC, PacketType.ROUND_RESULT})
+        self.assertEqual(
+            BROADCAST_TYPES,
+            {PacketType.ROUND_STATE_SYNC, PacketType.ROUND_RESULT, PacketType.ROOM_STATE},
+        )
         for packet_type in PACKET_TYPES - BROADCAST_TYPES:
             with self.subTest(packet_type=packet_type), self.assertRaises(ValueError):
                 self.manager._broadcast(packet_type, {})
