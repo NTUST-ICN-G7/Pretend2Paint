@@ -8,7 +8,9 @@ GUESS_SECONDS = 15.0
 TOTAL_ROUNDS = 3
 NAMES = {"p1": "Alice", "p2": "Bob", "p3": "Charlie", "p4": "Dave"}
 SPY = "p3"
-VOTES = {"p1": 0, "p2": 1, "p3": 2, "p4": 0}
+REFERENCE = "p2"
+# 被標記的參考圖不能被投；間諜不投票、不能投自己，所以 4 人局只有 3 票。
+VOTES = {"p1": 0, "p2": 0, "p3": 2, "p4": 1}
 
 
 class FakeCore:
@@ -57,7 +59,7 @@ class FakeCore:
                         nickname=name,
                         votes=VOTES[pid],
                         is_spy=pid == SPY,
-                        is_reference=pid == "p2",
+                        is_reference=pid == REFERENCE,
                         flagged=False,
                     )
                     for number, (pid, name) in enumerate(NAMES.items(), start=1)

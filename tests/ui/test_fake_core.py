@@ -17,3 +17,10 @@ def test_preview_last_round_ends_the_game() -> None:
     model = round_result_model(core.settle(None))
     assert model.is_game_over and not model.can_next_round
     assert [rank for rank, _name, _score in model.ranking] == [1, 1, 3, 4]
+
+
+def test_preview_votes_follow_the_rules() -> None:
+    rows = round_result_model(FakeCore().settle("西瓜")).drawings
+    marked = [row for row in rows if "參考圖" in row.note]
+    assert [row.votes for row in marked] == [0]
+    assert sum(row.votes for row in rows) == 3
