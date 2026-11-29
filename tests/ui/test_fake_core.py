@@ -1,4 +1,4 @@
-from pretend2paint.ui.preview import TOTAL_ROUNDS, FakeCore
+from pretend2paint.ui.fake_core import TOTAL_ROUNDS, FakeCore
 from pretend2paint.ui.round_result import round_result_model
 
 
