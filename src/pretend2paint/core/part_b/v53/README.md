@@ -1,6 +1,8 @@
 # Core B v5.3 candidate
 
-For Core A review and model testing. Pending approval in [PR #14](https://github.com/NTUST-ICN-G7/Pretend2Paint/pull/14).
+For Core A review and model testing. PR #14 merged the design into main.
+[ADR 0008](https://github.com/NTUST-ICN-G7/Pretend2Paint/blob/main/docs/decisions/0008-gameplay-v2.md)
+still records the rules as Proposed.
 Use `pretend2paint.core.part_b.v53` in isolated integration work.
 Existing `part_b` entry points retain v1.2 behavior.
 
