@@ -48,27 +48,20 @@ See [acceptance trace](../../ACCEPTANCE_TRACE_V53.md) for exact test nodes and r
 
 ## Localhost integration probe
 
-Use a fresh detached worktree at this candidate. The following overlays the
-exact Core A, Streaming and UI heads used in the local compatibility check.
-Run from the repository root. The probe deliberately has an opt-in filename
-because these upstream modules are not present on the candidate PR base.
+The regular pytest suite collects the matrix now that Core A's lobby and
+Streaming are on main. To run it by itself:
 
 ```sh
-git fetch origin refs/pull/23/head refs/pull/24/head refs/pull/27/head
-git worktree add --detach ../pretend2paint-v53-probe HEAD
-cd ../pretend2paint-v53-probe
-git merge --no-commit --no-ff 13d44f236b21e99eed1329b5140ad1b219bbdb03 ae09b38bb64c56c5072fef7472b00ada94cd5c5d 513c245f134f8b86f30277f0ea21c6e2cafce73d
-uv sync --locked
-uv run pytest tests/core/probe_v53_lobby_streaming.py
+uv run pytest tests/core/test_v53_lobby_streaming.py
 ```
 
 The parameterized probe starts 4, 7, or 10 local TCP peers and routes Core A lobby effects through
 Streaming to DEAL. It then checks Core B's private deal output through Streaming
-separately, including the host loopback. Production GameServer-to-deal wiring,
+separately, alternating between a host and remote spy and checking the host loopback. Production GameServer-to-deal wiring,
 UI and LAN behavior require additional integration.
 
 
-On the same overlay, this test file also checks Core A's drawing codec against
+This test file also checks Core A's drawing codec against
 Core B's shared Drawing completion and confirms the current Streaming lobby
 and void-result shapes. These checks do not add v5.4 wire fields. In #14 v5.4,
 adding `req` to lobby messages or `void_reason`/`attempt_id` to a void result will

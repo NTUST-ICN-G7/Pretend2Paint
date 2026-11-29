@@ -1,4 +1,4 @@
-"""Opt-in integration test after overlaying the pinned Core A and Streaming drafts."""
+"""Core B integration checks against the merged lobby and Streaming modules."""
 
 import asyncio
 from collections import Counter
@@ -20,7 +20,7 @@ CLIENT_ACTIONS = {"JOIN_ROOM", "UPDATE_CONFIG", "START_GAME"}
 SERVER_UPDATES = {"ROOM_STATE", "ROUND_STATE_SYNC"}
 
 
-async def _run_lobby_and_private_deal(player_count):
+async def _run_lobby_and_private_deal(player_count, host_is_spy):
     player_ids = (HOST, *(f"p{number}" for number in range(2, player_count + 1)))
     server = flow.GameServer(HOST, Random(14))
     engines = {pid: flow.PlayerEngine(pid, server_id=HOST) for pid in player_ids}
@@ -121,7 +121,8 @@ async def _run_lobby_and_private_deal(player_count):
 
         # Core A's current flow.GameServer ends at phase sync. Exercise the separate
         # Core B deal-to-Streaming port without pretending that A calls it yet.
-        expected_deals = deal_words(player_ids, HOST, WordCard("西瓜", "兩字水果"))
+        spy_id = HOST if host_is_spy else player_ids[-1]
+        expected_deals = deal_words(player_ids, spy_id, WordCard("西瓜", "兩字水果"))
         for pid, deal in expected_deals.items():
             streams[HOST].send_deal_word([pid], deal.text, role=deal.role)
         # A follow-up sync acts as a FIFO barrier after each private send.
@@ -134,6 +135,12 @@ async def _run_lobby_and_private_deal(player_count):
             pid: {"text": deal.text, "role": deal.role.value}
             for pid, deal in expected_deals.items()
         }
+        assert deals[spy_id] == {"text": "兩字水果", "role": "spy"}
+        assert all(
+            deal == {"text": "西瓜", "role": "civilian"}
+            for pid, deal in deals.items()
+            if pid != spy_id
+        )
         assert all(deliveries[pid, "DEAL_WORD", HOST] == 1 for pid in player_ids)
         assert traffic.empty()
     finally:
@@ -142,8 +149,11 @@ async def _run_lobby_and_private_deal(player_count):
 
 
 @pytest.mark.parametrize("player_count", [4, 7, 10])
-def test_lobby_and_private_deal_over_localhost_connections(player_count):
-    asyncio.run(asyncio.wait_for(_run_lobby_and_private_deal(player_count), timeout=10))
+@pytest.mark.parametrize("host_is_spy", [True, False], ids=["host-spy", "remote-spy"])
+def test_lobby_and_private_deal_over_localhost_connections(player_count, host_is_spy):
+    asyncio.run(
+        asyncio.wait_for(_run_lobby_and_private_deal(player_count, host_is_spy), timeout=10)
+    )
 
 
 def test_core_a_codec_and_core_b_drawing_completion_share_one_model():
