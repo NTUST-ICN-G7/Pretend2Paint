@@ -59,6 +59,8 @@ class PlayerEngine:
         self._view = PlayerView()
         self._join_sent = False
         self._match_id: str | None = None
+        self._retired_matches: set[str] = set()
+        """換到新的 match 之後，舊的 match_id 放這裡，之後再收到一律丟掉。"""
 
     # ------------------------------------------------------------------ 入口
 
@@ -158,24 +160,36 @@ class PlayerEngine:
         )
 
     def _on_round_state(self, payload: Mapping[str, Any]) -> list[Effect]:
+        # 1. 先把所有欄位讀完、檢查完；有任何一個不合法就丟掉，狀態完全不動
         match_id = _require(payload["match_id"], str)
         attempt_id = _require(payload["attempt_id"], int)
         phase = Phase(payload["phase"])
-        current = self._view.attempt_id
-
-        if match_id != self._match_id or attempt_id != current:
-            # 不是目前這局：只接受「新局開始」（Issue #11 Q-06）
-            new_match = match_id != self._match_id
-            if phase is not Phase.DEAL or (not new_match and attempt_id <= (current or 0)):
-                return []
-        self._match_id = match_id
+        round_no = _require(payload["round_no"], int)
+        total_rounds = _require(payload["total_rounds"], int)
         seconds = payload.get("seconds_left")
+        seconds_left = None if seconds is None else float(_require(seconds, int | float))
+
+        # 2. 決定要不要接受（Issue #11 Q-06）
+        if match_id in self._retired_matches:
+            return []  # 已經換掉的舊 match，延遲到的封包一律不收
+        current = self._view.attempt_id
+        new_match = match_id != self._match_id
+        same_round = not new_match and attempt_id == current
+        # 新局開始：伺服器送來 DEAL，而且是新的 match，或同一 match 但 attempt 比較新
+        new_round = phase is Phase.DEAL and (new_match or attempt_id > (current or 0))
+        if not (same_round or new_round):
+            return []
+
+        # 3. 全部確定後才一次寫入
+        if new_match and self._match_id is not None:
+            self._retired_matches.add(self._match_id)
+        self._match_id = match_id
         return self._update(
             phase=phase,
             attempt_id=attempt_id,
-            round_no=_require(payload["round_no"], int),
-            total_rounds=_require(payload["total_rounds"], int),
-            seconds_left=None if seconds is None else float(_require(seconds, int | float)),
+            round_no=round_no,
+            total_rounds=total_rounds,
+            seconds_left=seconds_left,
             can_start=False,
         )
 

@@ -192,6 +192,42 @@ def test_q06_other_match_ignored_unless_new_deal() -> None:
     assert engine.view().attempt_id == 1
 
 
+@pytest.mark.parametrize(("late_attempt", "late_phase"), [(1, "deal"), (9, "deal"), (1, "drawing")])
+def test_q06_retired_match_never_comes_back(late_attempt: int, late_phase: str) -> None:
+    """A → B → 延遲的 A：A 已經被 B 取代，之後的 A 一律不收（#23 B 的審查）。"""
+    engine = PlayerEngine("p1", SERVER)
+    engine.handle(round_state(match_id="A", attempt_id=1))
+    engine.handle(round_state(match_id="B", attempt_id=1))
+    assert engine.handle(round_state(match_id="A", attempt_id=late_attempt, phase=late_phase)) == []
+    engine.handle(round_state(match_id="B", attempt_id=1, phase="drawing"))
+    assert engine.view().phase is Phase.DRAWING  # 仍停在 B，而且 B 可以正常推進
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"round_no": "1"},
+        {"total_rounds": None},
+        {"seconds_left": "soon"},
+        {"seconds_left": True},
+        {"phase": "nope"},
+    ],
+)
+def test_invalid_sync_from_new_match_changes_nothing(bad: dict[str, Any]) -> None:
+    """無效的 B 不能寫入任何狀態，之後 A 的訊息照樣接受（#23 B 的審查）。"""
+    engine = PlayerEngine("p1", SERVER)
+    engine.handle(round_state(match_id="A", attempt_id=1))
+    before = engine.view()
+    broken = {**round_state(match_id="B", attempt_id=1).payload, **bad}
+    assert engine.handle(MessageReceived(SERVER, MessageType.ROUND_STATE_SYNC, broken)) == []
+    assert engine.view() == before
+    engine.handle(round_state(match_id="A", attempt_id=1, phase="drawing"))
+    assert engine.view().phase is Phase.DRAWING
+    # B 沒有被當成舊 match：之後合法的 B 新局仍可開始
+    engine.handle(round_state(match_id="B", attempt_id=1))
+    assert engine.view().phase is Phase.DEAL
+
+
 def test_11_09_server_left_ends_game_without_scores() -> None:
     engine = PlayerEngine("p1", SERVER)
     effects = engine.handle(PeerLeft(SERVER))
