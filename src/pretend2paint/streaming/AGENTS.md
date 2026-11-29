@@ -20,11 +20,11 @@
 - 測試：`tests/streaming/`
 
 ## 已知待處理（見 `docs/protocol.md` 待決問題）
-- `DRAW_STROKE` 在畫圖階段要不要用（Canvas / Core 決定）。
-- `CANVAS_SNAPSHOT` 的圖片格式與大小，需要 Canvas 確認。
-- `DEAL_WORD` 沒有帶角色欄位，UI 如何得知自己是間諜（Core 決定）。
-- 大廳封包（加入房間、公告誰是房主、玩家名單）由 issue #7 處理。
-- 房主自己也是玩家：送給自己 / 廣播不會送到自己，需要本機直送機制（issue #7 討論）。
+- `GALLERY` 一包含全部畫作，可能超過 4 MiB（Core／UI 確認）。
+- `ACTION_RESULT`、`req`、`protocol_version`：Core 提案，待組長確認，尚未實作。
+- `GAME_OVER` 是否帶 `match_id`／`attempt_id`、`VOTE_RESULT.status`／`GALLERY.options` 的格式（Core 確認）。
+- 房主自己也是玩家：送給自己 / 廣播的本機直送由 `local_peer_id` 處理，組裝端只能安排一次本機傳遞。
+- `DRAW_STROKE`、`SPY_SELECT_REF` 已淘汰：編號保留，不可重新分配。
 
 ## 完成前
 `uv run ruff check . && uv run ruff format --check . && uv run lint-imports && uv run pytest`
