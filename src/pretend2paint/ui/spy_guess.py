@@ -10,6 +10,8 @@ tkinter 畫面在 ``tk_screens.py``。
 from dataclasses import dataclass
 from typing import Any
 
+from pretend2paint.ui.text_filter import guess_error
+
 WAITING_MESSAGE = "投票結束！間諜正在猜答案……"
 SUBMITTED_MESSAGE = "已送出，等待結果……"
 
@@ -64,9 +66,11 @@ def spy_guess_model(view: Any, *, submitted: bool = False) -> SpyGuessModel:
 
 
 def normalize_guess(text: str) -> str | None:
-    """整理輸入框的文字；空白回傳 None（送出按鈕不能按）。
+    """整理輸入框的文字；空白、太長或含髒話時回傳 None（送出按鈕不能按）。
 
     只去掉前後空白，猜對猜錯由 Core 判斷，UI 不比對答案。
     """
     cleaned = text.strip()
-    return cleaned or None
+    if not cleaned or guess_error(cleaned) is not None:
+        return None
+    return cleaned

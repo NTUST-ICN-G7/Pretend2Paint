@@ -56,6 +56,12 @@ def test_caught_and_wrong_guess() -> None:
     assert model.guess_correct is False
 
 
+def test_bad_guess_from_other_client_is_masked() -> None:
+    model = round_result_model(_view(spy_guess="你媽"))
+    assert model.spy_guess == "（不當內容）"
+    assert round_result_model(_view(spy_guess="瓜" * 99)).spy_guess == "瓜" * 20 + "…"
+
+
 def test_titles_for_each_outcome() -> None:
     cases = {
         ("escaped", None): "間諜成功潛伏！",

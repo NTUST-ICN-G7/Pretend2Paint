@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pretend2paint.ui.text_filter import safe_display
+
 VOID_STATUSES = frozenset({"void_reference", "void_disconnect"})
 
 # 結果類型 → 標題。outcome / guess_correct 目前 Core 的 RevealInfo 還沒有，
@@ -185,6 +187,7 @@ def round_result_model(view: Any) -> RoundResultModel:
     is_void = status in VOID_STATUSES
     outcome = getattr(reveal, "outcome", None)
     guess_correct = getattr(reveal, "guess_correct", None)
+    spy_guess = getattr(reveal, "spy_guess", None)
 
     spy_id = None if is_void else getattr(reveal, "spy", None)
     spy_name = None if spy_id is None else names.get(spy_id, spy_id)
@@ -207,7 +210,7 @@ def round_result_model(view: Any) -> RoundResultModel:
         # 作廢時不公開答案與提示（依 Streaming PR #17 的 ROUND_RESULT 規則）。
         answer=None if is_void else getattr(reveal, "answer", None),
         hint=None if is_void else getattr(reveal, "hint", None),
-        spy_guess=None if is_void else getattr(reveal, "spy_guess", None),
+        spy_guess=None if is_void or spy_guess is None else safe_display(spy_guess),
         guess_correct=None if is_void else guess_correct,
         drawings=() if is_void else _drawing_rows(reveal),
         # 房主斷線時 last_round 可能是更早一局的，不當成這回合的結果。

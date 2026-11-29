@@ -20,6 +20,7 @@ from typing import Any
 from pretend2paint.ui.countdown import Countdown, format_seconds
 from pretend2paint.ui.round_result import format_delta, format_total, round_result_model
 from pretend2paint.ui.spy_guess import GuessState, normalize_guess, spy_guess_model
+from pretend2paint.ui.text_filter import guess_error
 
 PAD = 12
 TICK_MS = 200
@@ -49,6 +50,7 @@ class SpyGuessScreen(tk.Frame):
         self._entry_var.trace_add("write", lambda *_: self._refresh_button())
         self._entry = tk.Entry(self, textvariable=self._entry_var, width=24)
         self._entry.bind("<Return>", lambda _event: self._submit())
+        self._error = tk.Label(self, fg="red")
         self._button = tk.Button(self, text="送出答案", command=self._submit)
 
         for widget in (self._message, self._hint, self._timer, self._entry, self._button):
@@ -69,9 +71,11 @@ class SpyGuessScreen(tk.Frame):
         self._entry.config(state=state)
         if model.hint is None:
             self._entry.pack_forget()
+            self._error.pack_forget()
             self._button.pack_forget()
         else:
             self._entry.pack(pady=4)
+            self._error.pack()
             self._button.pack(pady=4)
         self._refresh_button()
 
@@ -97,6 +101,7 @@ class SpyGuessScreen(tk.Frame):
             self._view is not None
             and spy_guess_model(self._view, submitted=self._state.submitted).can_guess
         )
+        self._error.config(text=guess_error(self._entry_var.get()) or "")
         has_text = normalize_guess(self._entry_var.get()) is not None
         self._button.config(state="normal" if can_guess and has_text else "disabled")
 

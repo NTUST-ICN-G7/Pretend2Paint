@@ -39,6 +39,8 @@ def test_normalize_guess() -> None:
     assert normalize_guess("  西瓜 ") == "西瓜"
     assert normalize_guess("   ") is None
     assert normalize_guess("") is None
+    assert normalize_guess("你媽") is None
+    assert normalize_guess("瓜" * 21) is None
 
 
 def test_submitted_resets_on_new_attempt_only() -> None:
