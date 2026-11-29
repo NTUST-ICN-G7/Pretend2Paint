@@ -3,6 +3,12 @@
 在多台電腦上各開一個，確認 UDP discovery、單播、廣播與大量傳輸在真實網路上可以用。
 這只是測試用的小聊天程式，不是遊戲本體；訊息以換行分隔，與 streaming 的封包格式無關。
 
+模式：
+    （預設）               加入固定的 room（--room），所有節點互連
+    --create <房間名稱>     開房，其他人在 --rooms 看得到
+    --rooms                列出區網上的房間後離開
+    --join <room_id 開頭或 IP> 加入房間（IP 會直接詢問那台的開房者）
+
 指令：
     <文字>                 廣播給所有 peer
     /to <peer_id> <文字>   只送給一個 peer（可以只打 id 開頭幾個字）
@@ -16,15 +22,14 @@ import argparse
 import asyncio
 import contextlib
 import logging
-import socket
 import sys
 import threading
 import time
 
 from pretend2paint.common.types import PlayerId
 
-from . import ConnectionPool, P2PError
-from .config import DEFAULT_DISCOVERY_PORT, DEFAULT_ROOM
+from . import ConnectionPool, P2PError, RoomBrowser, RoomInfo, local_ip_addresses
+from .config import DEFAULT_DISCOVERY_PORT, DEFAULT_ROOM, ROOM_TTL
 
 _PREVIEW = 80
 
@@ -34,18 +39,40 @@ def _out(text: str) -> None:
     sys.stdout.flush()
 
 
-def _local_ips() -> list[str]:
-    """盡量找出本機的區網 IP，方便別人手動連線。"""
-    ips: set[str] = set()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("10.255.255.255", 1))  # 不會真的送封包，只是讓系統選網卡
-            ips.add(s.getsockname()[0])
-        except OSError:
-            pass
-    with contextlib.suppress(OSError):
-        ips.update(socket.gethostbyname_ex(socket.gethostname())[2])
-    return sorted(ip for ip in ips if not ip.startswith("127."))
+def _format_room(room: RoomInfo) -> str:
+    state = "可加入" if room.open else "遊戲中"
+    return f"{room.room_id[:8]}  {room.name}  ({room.players} 人, {state})  {room.host}:{room.port}"
+
+
+async def _list_rooms(discovery_port: int, wait: float = ROOM_TTL) -> list[RoomInfo]:
+    browser = RoomBrowser(discovery_port=discovery_port)
+    await browser.start()
+    try:
+        await asyncio.sleep(wait)
+        return browser.rooms
+    finally:
+        await browser.stop()
+
+
+async def _find_room(target: str, discovery_port: int) -> RoomInfo | None:
+    """用 room_id 開頭或 IP 找房間。"""
+    browser = RoomBrowser(discovery_port=discovery_port)
+    await browser.start()
+    try:
+        if target.replace(".", "").isdigit():
+            try:
+                return await browser.query(target)
+            except TimeoutError:
+                _out(f"! {target} 沒有回覆（不是開房者，或被防火牆擋住）")
+                return None
+        await asyncio.sleep(ROOM_TTL)
+        matches = [r for r in browser.rooms if r.room_id.startswith(target)]
+        if len(matches) != 1:
+            _out(f"! room '{target}' {'not found' if not matches else 'is ambiguous'}")
+            return None
+        return matches[0]
+    finally:
+        await browser.stop()
 
 
 class _LineChat:
@@ -129,25 +156,49 @@ def _start_stdin_thread(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue[st
 
 
 async def _run(args: argparse.Namespace) -> None:
-    pool = ConnectionPool(
-        args.id,
-        room=args.room,
-        port=args.port,
-        discovery=not args.no_discovery,
-        discovery_port=args.discovery_port,
-    )
+    if args.rooms:
+        rooms = await _list_rooms(args.discovery_port)
+        _out(f"rooms ({len(rooms)}):")
+        for room in rooms:
+            _out("  " + _format_room(room))
+        return
+    common = {
+        "port": args.port,
+        "discovery": not args.no_discovery,
+        "discovery_port": args.discovery_port,
+    }
+    joined: RoomInfo | None = None
+    if args.create:
+        pool = ConnectionPool.host_room(args.create, peer_id=args.id, **common)
+        pool.set_room_info(args.create, players=1)  # 開房者自己也是玩家
+    elif args.join:
+        joined = await _find_room(args.join, args.discovery_port)
+        if joined is None:
+            return
+        pool = ConnectionPool(args.id, room=joined.room_id, **common)
+    else:
+        pool = ConnectionPool(args.id, room=args.room, **common)
     chat = _LineChat(pool)
     pool.add_data_handler(chat.on_data)
     pool.add_peer_joined_handler(chat.on_joined)
     pool.add_peer_left_handler(chat.on_left)
     await pool.start()
-    ips = ", ".join(_local_ips()) or "?"
+    ips = ", ".join(local_ip_addresses()) or "?"
     _out(f"peer_id: {pool.peer_id}")
-    _out(f"room:    {pool.room}")
+    _out(f"room:    {pool.room}" + (f"  （開房：{args.create}）" if args.create else ""))
     _out(f"listen:  TCP {pool.listen_port}  (IP: {ips})")
     _out(f"手動連線：/connect <IP> {pool.listen_port}    說明：/quit 離開")
+    if joined is not None:
+        await _handle(pool, f"/connect {joined.host} {joined.port}")
     for target in args.connect:
         await _handle(pool, f"/connect {target.replace(':', ' ')}")
+    if args.create:
+
+        def update_players(_peer_id: PlayerId) -> None:
+            pool.set_room_info(args.create, players=len(pool.peers) + 1)
+
+        pool.add_peer_joined_handler(update_players)
+        pool.add_peer_left_handler(update_players)
 
     queue: asyncio.Queue[str | None] = asyncio.Queue()
     _start_stdin_thread(asyncio.get_running_loop(), queue)
@@ -165,7 +216,11 @@ def main(argv: list[str] | None = None) -> None:
         prog="python -m pretend2paint.p2p", description="P2P 實機測試工具"
     )
     parser.add_argument("--id", help="自己的 peer id（預設自動產生）")
-    parser.add_argument("--room", default=DEFAULT_ROOM, help="room 名稱")
+    parser.add_argument("--room", default=DEFAULT_ROOM, help="room 名稱（預設模式）")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--create", metavar="NAME", help="開房")
+    mode.add_argument("--rooms", action="store_true", help="列出區網上的房間後離開")
+    mode.add_argument("--join", metavar="ROOM_OR_IP", help="加入房間（room_id 開頭或開房者 IP）")
     parser.add_argument("--port", type=int, default=0, help="TCP port（預設由系統挑）")
     parser.add_argument("--discovery-port", type=int, default=DEFAULT_DISCOVERY_PORT)
     parser.add_argument("--no-discovery", action="store_true", help="關閉 UDP discovery")

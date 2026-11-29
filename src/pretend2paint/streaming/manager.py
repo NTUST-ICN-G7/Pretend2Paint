@@ -113,51 +113,123 @@ class StreamManager:
         self._send_to(PacketType.START_GAME, {}, target_peers, single=True)
 
     def send_draw_stroke(self, target_peers: Iterable[PlayerId], stroke_data: dict) -> None:
-        """送出畫筆資料。畫圖階段畫作不公開，所以只能指定對象，不能廣播。"""
+        """已淘汰：core 不再使用筆畫封包，請改用 ``send_canvas_snapshot``。"""
         self._send_to(PacketType.DRAW_STROKE, stroke_data, target_peers)
 
     def send_spy_selection(self, target_peers: Iterable[PlayerId], index: int) -> None:
-        """間諜 → 房主：盲選第 ``index`` 張參考圖（間諜不知道作者）。"""
+        """已淘汰：參考圖改由房主自動抽選（ADR 0008），間諜不再盲選。"""
         self._send_to(PacketType.SPY_SELECT_REF, {"index": index}, target_peers)
 
-    def send_canvas_snapshot(
-        self,
-        target_peers: Iterable[PlayerId],
-        image: str,
-        author: PlayerId | None = None,
-        index: int | None = None,
-        marked: bool | None = None,
+    def send_next_round(
+        self, target_peers: Iterable[PlayerId], *, match_id: str, attempt_id: int
     ) -> None:
-        """送出畫作。``image`` 為 base64 編碼的 PNG；後三個欄位只在公開階段由房主填入。"""
-        payload: dict = {"image": image}
-        if author is not None:
-            payload["author"] = author
-        if index is not None:
-            payload["index"] = index
-        if marked is not None:
-            payload["marked"] = marked
+        """開房者 → 房主程式：分數畫面按「下一局」。只允許一個對象。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id}
+        self._send_to(PacketType.NEXT_ROUND, payload, target_peers, single=True)
+
+    def send_canvas_snapshot(
+        self, target_peers: Iterable[PlayerId], drawing: dict, *, match_id: str, attempt_id: int
+    ) -> None:
+        """玩家 → 房主：交出自己的畫（可重複送，以最後一次為準由 core 決定）。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "drawing": drawing}
         self._send_to(PacketType.CANVAS_SNAPSHOT, payload, target_peers)
 
     def send_deal_word(
-        self, target_peers: Iterable[PlayerId], text: str, *, role: Role | str | None = None
+        self,
+        target_peers: Iterable[PlayerId],
+        text: str,
+        *,
+        role: Role | str,
+        match_id: str,
+        attempt_id: int,
     ) -> None:
         """房主 → 單一玩家：發題（一般玩家是答案，間諜是提示）。只允許一個對象。"""
-        payload = {"text": text}
-        if role is not None:
-            payload["role"] = Role(role).value
+        payload = {
+            "match_id": match_id,
+            "attempt_id": attempt_id,
+            "role": Role(role).value,
+            "text": text,
+        }
         self._send_to(PacketType.DEAL_WORD, payload, target_peers, single=True)
 
-    def send_spy_reference(self, target_peers: Iterable[PlayerId], image: str) -> None:
-        """房主 → 間諜：把盲選到的參考圖（不含作者）發給間諜。只允許一個對象。"""
-        self._send_to(PacketType.SPY_REFERENCE, {"image": image}, target_peers, single=True)
+    def send_spy_reference(
+        self, target_peers: Iterable[PlayerId], drawing: dict, *, match_id: str, attempt_id: int
+    ) -> None:
+        """房主 → 間諜：自動抽到的參考圖（不含作者）。只允許一個對象。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "drawing": drawing}
+        self._send_to(PacketType.SPY_REFERENCE, payload, target_peers, single=True)
 
-    def send_vote(self, target_peers: Iterable[PlayerId], target: PlayerId) -> None:
-        """玩家 → 房主：投給 ``target``。"""
-        self._send_to(PacketType.VOTE, {"target": target}, target_peers)
+    def send_review_item(
+        self,
+        target_peers: Iterable[PlayerId],
+        *,
+        match_id: str,
+        attempt_id: int,
+        label: str,
+        drawing: dict,
+        index: int,
+        total: int,
+        flags_left: int,
+    ) -> None:
+        """房主 → 單一審查者：審查階段的一張畫（匿名編號，不含作者）。只允許一個對象。"""
+        payload = {
+            "match_id": match_id,
+            "attempt_id": attempt_id,
+            "label": label,
+            "drawing": drawing,
+            "index": index,
+            "total": total,
+            "flags_left": flags_left,
+        }
+        self._send_to(PacketType.REVIEW_ITEM, payload, target_peers, single=True)
 
-    def send_spy_guess(self, target_peers: Iterable[PlayerId], guess: str) -> None:
+    def send_review_flag(
+        self, target_peers: Iterable[PlayerId], label: str, *, match_id: str, attempt_id: int
+    ) -> None:
+        """玩家 → 房主：檢舉編號 ``label`` 的畫含可辨認文字。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "label": label}
+        self._send_to(PacketType.REVIEW_FLAG, payload, target_peers)
+
+    def send_gallery(
+        self,
+        target_peers: Iterable[PlayerId],
+        items: list[dict],
+        *,
+        safe_label: str | None,
+        options: list,
+        match_id: str,
+        attempt_id: int,
+    ) -> None:
+        """房主 → 單一一般玩家：投票用的全部畫作（``items`` 每項只有 label、drawing）。"""
+        payload = {
+            "match_id": match_id,
+            "attempt_id": attempt_id,
+            "items": items,
+            "safe_label": safe_label,
+            "options": options,
+        }
+        self._send_to(PacketType.GALLERY, payload, target_peers, single=True)
+
+    def send_spy_gallery(
+        self, target_peers: Iterable[PlayerId], items: list[dict], *, match_id: str, attempt_id: int
+    ) -> None:
+        """房主 → 間諜：未違規的畫作（``items`` 每項只有 label、drawing）。只允許一個對象。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "items": items}
+        self._send_to(PacketType.SPY_GALLERY, payload, target_peers, single=True)
+
+    def send_vote(
+        self, target_peers: Iterable[PlayerId], label: str | None, *, match_id: str, attempt_id: int
+    ) -> None:
+        """玩家 → 房主：投給編號 ``label`` 的畫；``None`` 代表主動棄票（匿名，不用玩家 ID）。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "label": label}
+        self._send_to(PacketType.VOTE, payload, target_peers)
+
+    def send_spy_guess(
+        self, target_peers: Iterable[PlayerId], text: str, *, match_id: str, attempt_id: int
+    ) -> None:
         """間諜 → 房主：猜答案。"""
-        self._send_to(PacketType.SPY_GUESS, {"guess": guess}, target_peers)
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "text": text}
+        self._send_to(PacketType.SPY_GUESS, payload, target_peers)
 
     # ------------------------------------------------------------------ 送出（廣播）
     def broadcast_room_state(
@@ -208,6 +280,15 @@ class StreamManager:
         """
         self._broadcast(PacketType.ROUND_STATE_SYNC, {"state": Phase(state).value})
 
+    def broadcast_vote_result(self, *, match_id: str, attempt_id: int, status: str) -> None:
+        """房主 → 所有人：投票結束的狀態。不含誰投給誰（只公開結果狀態）。"""
+        payload = {"match_id": match_id, "attempt_id": attempt_id, "status": status}
+        self._broadcast(PacketType.VOTE_RESULT, payload)
+
+    def broadcast_game_over(self, *, reason: str, ranking: list) -> None:
+        """房主 → 所有人：遊戲結束與最終排名。"""
+        self._broadcast(PacketType.GAME_OVER, {"reason": reason, "ranking": ranking})
+
     def broadcast_round_result(
         self,
         spy: PlayerId | None,
@@ -221,9 +302,25 @@ class StreamManager:
         drawings: list[dict] | None = None,
         violations: list[dict] | None = None,
         removed_players: list[PlayerId] | None = None,
+        match_id: str | None = None,
+        attempt_id: int | None = None,
+        void_reason: str | None = None,
+        deltas: dict[PlayerId, int] | None = None,
+        completed_rounds: int | None = None,
     ) -> None:
-        """房主在回合結算時廣播。作廢時傳入 ``spy=None`` 和 ``answer=None``。"""
+        """房主在回合結算時廣播。作廢時傳入 ``spy=None``、``answer=None`` 和 ``void_reason``。
+
+        傳入 ``outcome`` 時，``match_id``、``attempt_id``、``deltas``、``completed_rounds``
+        也必須提供（``void_reason`` 非作廢時為 ``None``），否則送出前拋出 ``ValueError``。
+        """
         payload: dict = {"scores": scores}
+        meta = {
+            "match_id": match_id,
+            "attempt_id": attempt_id,
+            "void_reason": void_reason,
+            "deltas": deltas,
+            "completed_rounds": completed_rounds,
+        }
         details = {
             "spy": spy,
             "answer": answer,
@@ -237,12 +334,14 @@ class StreamManager:
                 outcome=outcome,
                 violations=[] if violations is None else violations,
                 removed_players=[] if removed_players is None else removed_players,
+                **meta,
             )
         else:
             if violations is not None:
                 payload["violations"] = violations
             if removed_players is not None:
                 payload["removed_players"] = removed_players
+            payload.update({key: value for key, value in meta.items() if value is not None})
 
         if outcome is None or outcome == "void":
             payload.update({key: value for key, value in details.items() if value is not None})

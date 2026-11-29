@@ -61,10 +61,19 @@ separately, alternating between a host and remote spy and checking the host loop
 UI and LAN behavior require additional integration.
 
 
-This test file also checks Core A's drawing codec against
-Core B's shared Drawing completion and confirms the current Streaming lobby
-and void-result shapes. These checks do not add v5.4 wire fields. In #14 v5.4,
-adding `req` to lobby messages or `void_reason`/`attempt_id` to a void result will
-require coordinated Streaming changes because the existing validators check
-the allowed key sets. Canvas submission currently uses `image` on the wire,
-while the candidate Core drawing codec uses the normalized `drawing` object.
+This test file also checks the shared drawing model and the Streaming contract
+merged in #39. Private deals carry the current match and attempt IDs. The demo
+disconnect result includes the empty arrays still required by Streaming.
+
+## Simplified demo settlement proposal
+
+`pretend2paint.core.part_b.v53.demo_rounds` implements the separate settlement
+interface proposed in #38. Normal scoring consumes a finalized ballot and guess
+outcome. A disconnect closes the open attempt with zero delta and leaves both
+completed rounds and spy history unchanged. The previous candidate remains
+available for comparison while the team reviews #38.
+
+Core A verifies the current match and attempt, calls the transition with the
+latest progress, and applies the returned delta and progress together before
+publishing a result. Pass only the active roster's spy history to either
+settlement function. Streaming's current payload contract remains independent.

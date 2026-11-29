@@ -9,8 +9,9 @@ import pytest
 
 from pretend2paint.common.types import BLANK_DRAWING, Drawing, Phase, Stroke
 from pretend2paint.core import flow
-from pretend2paint.core.part_b import WordCard, deal_words
+from pretend2paint.core.part_b import RoundProgress, WordCard, deal_words
 from pretend2paint.core.part_b.v53 import complete_drawings
+from pretend2paint.core.part_b.v53.demo_rounds import settle_void_disconnect
 from pretend2paint.p2p import ConnectionPool
 from pretend2paint.streaming import PacketType, StreamManager, StreamPacket
 
@@ -123,8 +124,9 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
         # Core B deal-to-Streaming port without pretending that A calls it yet.
         spy_id = HOST if host_is_spy else player_ids[-1]
         expected_deals = deal_words(player_ids, spy_id, WordCard("西瓜", "兩字水果"))
+        identity = {"match_id": round_sync["match_id"], "attempt_id": round_sync["attempt_id"]}
         for pid, deal in expected_deals.items():
-            streams[HOST].send_deal_word([pid], deal.text, role=deal.role)
+            streams[HOST].send_deal_word([pid], deal.text, role=deal.role, **identity)
         # A follow-up sync acts as a FIFO barrier after each private send.
         round_sync.pop("state")
         streams[HOST].broadcast_round_progress(**round_sync)
@@ -132,12 +134,12 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
             lambda: all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 2 for pid in player_ids)
         )
         assert deals == {
-            pid: {"text": deal.text, "role": deal.role.value}
+            pid: {**identity, "text": deal.text, "role": deal.role.value}
             for pid, deal in expected_deals.items()
         }
-        assert deals[spy_id] == {"text": "兩字水果", "role": "spy"}
+        assert deals[spy_id] == {**identity, "text": "兩字水果", "role": "spy"}
         assert all(
-            deal == {"text": "西瓜", "role": "civilian"}
+            deal == {**identity, "text": "西瓜", "role": "civilian"}
             for pid, deal in deals.items()
             if pid != spy_id
         )
@@ -164,20 +166,28 @@ def test_core_a_codec_and_core_b_drawing_completion_share_one_model():
     assert all(drawings[pid] is BLANK_DRAWING for pid in IDS[1:])
 
 
-def test_current_streaming_accepts_legacy_lobby_and_void_result_shapes():
+def test_current_streaming_accepts_lobby_and_demo_disconnect_result():
     stream = StreamManager(Mock())
     lobby = Mock()
     settlement = Mock()
     stream.register_handler(PacketType.START_GAME, lobby)
     stream.register_handler(PacketType.ROUND_RESULT, settlement)
 
-    legacy_result = {
+    result = settle_void_disconnect(
+        progress=RoundProgress(3).begin_attempt(), players=IDS, spy_history={}
+    )
+    payload = {
+        "match_id": "demo",
+        "attempt_id": 1,
         "outcome": "void",
-        "scores": {"p2": 1},
+        "void_reason": "disconnect",
+        "scores": dict.fromkeys(IDS, 2),
+        "deltas": dict(result.delta),
+        "completed_rounds": result.progress.completed_rounds,
         "violations": [],
         "removed_players": [],
     }
     stream.handle_incoming_data("host", StreamPacket.encode(PacketType.START_GAME, {}))
-    stream.handle_incoming_data("host", StreamPacket.encode(PacketType.ROUND_RESULT, legacy_result))
+    stream.handle_incoming_data("host", StreamPacket.encode(PacketType.ROUND_RESULT, payload))
     lobby.assert_called_once_with("host", {})
-    settlement.assert_called_once_with("host", legacy_result)
+    settlement.assert_called_once_with("host", payload)
