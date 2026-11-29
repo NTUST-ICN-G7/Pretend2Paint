@@ -3,12 +3,14 @@
 import asyncio
 from collections import Counter
 from random import Random
+from unittest.mock import Mock
 
-from pretend2paint.common.types import Phase
+from pretend2paint.common.types import BLANK_DRAWING, Drawing, Phase, Stroke
 from pretend2paint.core import flow
 from pretend2paint.core.part_b import WordCard, deal_words
+from pretend2paint.core.part_b.v53 import complete_drawings
 from pretend2paint.p2p import ConnectionPool
-from pretend2paint.streaming import PacketType, StreamManager
+from pretend2paint.streaming import PacketType, StreamManager, StreamPacket
 
 IDS = ("host", "p2", "p3", "p4")
 HOST = IDS[0]
@@ -136,3 +138,30 @@ async def _run_lobby_and_private_deal():
 
 def test_lobby_and_private_deal_over_four_localhost_connections():
     asyncio.run(asyncio.wait_for(_run_lobby_and_private_deal(), timeout=10))
+
+
+def test_core_a_codec_and_core_b_drawing_completion_share_one_model():
+    source = Drawing((Stroke("#123456", 0.01, ((0.0, 0.0), (1.0, 1.0))),))
+    decoded = flow.drawing_from_payload(flow.drawing_to_payload(source))
+    drawings = complete_drawings(IDS, {IDS[0]: decoded})
+    assert drawings[IDS[0]] == source
+    assert all(drawings[pid] is BLANK_DRAWING for pid in IDS[1:])
+
+
+def test_current_streaming_accepts_legacy_lobby_and_void_result_shapes():
+    stream = StreamManager(Mock())
+    lobby = Mock()
+    settlement = Mock()
+    stream.register_handler(PacketType.START_GAME, lobby)
+    stream.register_handler(PacketType.ROUND_RESULT, settlement)
+
+    legacy_result = {
+        "outcome": "void",
+        "scores": {"p2": 1},
+        "violations": [],
+        "removed_players": [],
+    }
+    stream.handle_incoming_data("host", StreamPacket.encode(PacketType.START_GAME, {}))
+    stream.handle_incoming_data("host", StreamPacket.encode(PacketType.ROUND_RESULT, legacy_result))
+    lobby.assert_called_once_with("host", {})
+    settlement.assert_called_once_with("host", legacy_result)

@@ -55,7 +55,7 @@ because these upstream modules are not present on the candidate PR base.
 git fetch origin refs/pull/23/head refs/pull/24/head refs/pull/27/head
 git worktree add --detach ../pretend2paint-v53-probe HEAD
 cd ../pretend2paint-v53-probe
-git merge --no-commit --no-ff 13d44f236b21e99eed1329b5140ad1b219bbdb03 ae09b38bb64c56c5072fef7472b00ada94cd5c5d bea985395df4db9098ede434fa3ab17ac515c059
+git merge --no-commit --no-ff 13d44f236b21e99eed1329b5140ad1b219bbdb03 ae09b38bb64c56c5072fef7472b00ada94cd5c5d 513c245f134f8b86f30277f0ea21c6e2cafce73d
 uv sync --locked
 uv run pytest tests/core/probe_v53_lobby_streaming.py
 ```
@@ -64,3 +64,12 @@ The probe starts four local TCP peers and routes real Core A lobby effects throu
 Streaming to DEAL. It then checks Core B's private deal output through Streaming
 separately, including the host loopback. Production GameServer-to-deal wiring,
 UI and LAN behavior require additional integration.
+
+
+On the same overlay, this test file also checks Core A's drawing codec against
+Core B's shared Drawing completion and confirms the current Streaming lobby
+and void-result shapes. These checks do not add v5.4 wire fields. In #14 v5.4,
+adding `req` to lobby messages or `void_reason`/`attempt_id` to a void result will
+require coordinated Streaming changes because the existing validators check
+the allowed key sets. Canvas submission currently uses `image` on the wire,
+while the candidate Core drawing codec uses the normalized `drawing` object.
