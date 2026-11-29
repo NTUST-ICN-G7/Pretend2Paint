@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pretend2paint.ui.text_filter import safe_display
+from pretend2paint.ui.voting import display_label
 
 VOID_STATUSES = frozenset({"void_reference", "void_disconnect"})
 
@@ -134,7 +135,7 @@ def _drawing_rows(reveal: Any) -> tuple[DrawingRow, ...]:
             notes.append("違規")
         rows.append(
             DrawingRow(
-                label=item.label,
+                label=display_label(item.label),
                 author=item.nickname,
                 votes=item.votes,
                 note="、".join(notes),
