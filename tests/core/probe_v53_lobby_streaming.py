@@ -1,0 +1,138 @@
+"""Opt-in integration test after overlaying the pinned Core A and Streaming drafts."""
+
+import asyncio
+from collections import Counter
+from random import Random
+
+from pretend2paint.common.types import Phase
+from pretend2paint.core import flow
+from pretend2paint.core.part_b import WordCard, deal_words
+from pretend2paint.p2p import ConnectionPool
+from pretend2paint.streaming import PacketType, StreamManager
+
+IDS = ("host", "p2", "p3", "p4")
+HOST = IDS[0]
+CLIENT_ACTIONS = {"JOIN_ROOM", "UPDATE_CONFIG", "START_GAME"}
+SERVER_UPDATES = {"ROOM_STATE", "ROUND_STATE_SYNC"}
+
+
+async def _run_lobby_and_private_deal():
+    server = flow.GameServer(HOST, Random(14))
+    engines = {pid: flow.PlayerEngine(pid, server_id=HOST) for pid in IDS}
+    pools = {pid: ConnectionPool(pid, host="127.0.0.1", discovery=False) for pid in IDS}
+    streams = {pid: StreamManager(pool, local_peer_id=pid) for pid, pool in pools.items()}
+    traffic = asyncio.Queue()
+    deliveries = Counter()
+    deals = {}
+    round_sync = {}
+
+    def dispatch(pid, effects):
+        stream = streams[pid]
+        for effect in effects:
+            if isinstance(effect, flow.Unicast):
+                destinations = [effect.to]
+                match effect.message_type:
+                    case flow.MessageType.JOIN_ROOM:
+                        stream.send_join_room(destinations, effect.payload["nickname"])
+                    case flow.MessageType.UPDATE_CONFIG:
+                        stream.send_update_config(destinations, effect.payload["settings"])
+                    case flow.MessageType.START_GAME:
+                        stream.send_start_game(destinations)
+                    case _:
+                        raise AssertionError(effect)
+            elif isinstance(effect, flow.Broadcast):
+                assert pid == HOST
+                match effect.message_type:
+                    case flow.MessageType.ROOM_STATE:
+                        stream.broadcast_room_state(**effect.payload)
+                    case flow.MessageType.ROUND_STATE_SYNC:
+                        stream.broadcast_round_progress(**effect.payload)
+                    case _:
+                        raise AssertionError(effect)
+
+    async def pump_until(predicate):
+        while not predicate():
+            destination, kind, sender, body = await traffic.get()
+            deliveries[destination, kind, sender] += 1
+            if kind == "DEAL_WORD":
+                assert destination not in deals
+                deals[destination] = body
+                continue
+            if kind == "ROUND_STATE_SYNC":
+                round_sync.update(body)
+            event = flow.MessageReceived(sender, flow.MessageType[kind], body)
+            if kind in CLIENT_ACTIONS:
+                assert destination == HOST
+                dispatch(HOST, server.handle(event))
+            else:
+                assert sender == HOST
+                dispatch(destination, engines[destination].handle(event))
+
+    try:
+        for pid, pool in pools.items():
+            manager = streams[pid]
+            pool.add_data_handler(manager.handle_incoming_data)
+            pool.add_peer_left_handler(manager.remove_peer)
+            for name in CLIENT_ACTIONS | SERVER_UPDATES | {"DEAL_WORD"}:
+                manager.register_handler(
+                    PacketType[name],
+                    lambda sender, body, pid=pid, name=name: traffic.put_nowait(
+                        (pid, name, sender, body)
+                    ),
+                )
+            await pool.start()
+        for pid in IDS[1:]:
+            await pools[pid].connect("127.0.0.1", pools[HOST].listen_port)
+
+        for size, pid in enumerate(IDS, 1):
+            dispatch(pid, engines[pid].handle(flow.JoinRoom("同名")))
+            await pump_until(
+                lambda size=size: all(
+                    len(engine.view().players) == size for engine in engines.values()
+                )
+            )
+        expected_names = ["同名", "同名 (2)", "同名 (3)", "同名 (4)"]
+        for engine in engines.values():
+            assert [player.nickname for player in engine.view().players] == expected_names
+
+        dispatch(HOST, engines[HOST].handle(flow.UpdateConfig({"rounds": 3})))
+        await pump_until(
+            lambda: all(engine.view().settings["rounds"] == 3 for engine in engines.values())
+        )
+        dispatch(HOST, engines[HOST].handle(flow.StartGame()))
+        await pump_until(
+            lambda: all(engine.view().phase is Phase.DEAL for engine in engines.values())
+        )
+        for engine in engines.values():
+            assert (
+                engine.view().attempt_id,
+                engine.view().round_no,
+                engine.view().total_rounds,
+            ) == (1, 1, 3)
+        assert all(deliveries[HOST, "JOIN_ROOM", player] == 1 for player in IDS)
+        assert deliveries[HOST, "UPDATE_CONFIG", HOST] == 1
+        assert deliveries[HOST, "START_GAME", HOST] == 1
+        assert all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 1 for pid in IDS)
+
+        # Core A's current flow.GameServer ends at phase sync. Exercise the separate
+        # Core B deal-to-Streaming port without pretending that A calls it yet.
+        expected_deals = deal_words(IDS, HOST, WordCard("西瓜", "兩字水果"))
+        for pid, deal in expected_deals.items():
+            streams[HOST].send_deal_word([pid], deal.text, role=deal.role)
+        # A follow-up sync acts as a FIFO barrier after each private send.
+        round_sync.pop("state")
+        streams[HOST].broadcast_round_progress(**round_sync)
+        await pump_until(lambda: all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 2 for pid in IDS))
+        assert deals == {
+            pid: {"text": deal.text, "role": deal.role.value}
+            for pid, deal in expected_deals.items()
+        }
+        assert all(deliveries[pid, "DEAL_WORD", HOST] == 1 for pid in IDS)
+        assert traffic.empty()
+    finally:
+        for pool in pools.values():
+            await pool.stop()
+
+
+def test_lobby_and_private_deal_over_four_localhost_connections():
+    asyncio.run(asyncio.wait_for(_run_lobby_and_private_deal(), timeout=10))

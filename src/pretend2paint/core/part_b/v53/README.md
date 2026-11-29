@@ -41,3 +41,24 @@ illustrates why a single event-loop thread can still interleave at an await.
 There is no runtime dependency on either project.
 
 See [acceptance trace](../../ACCEPTANCE_TRACE_V53.md) for exact test nodes and remaining gaps.
+
+## Localhost integration probe
+
+Use a fresh detached worktree at this candidate. The following overlays the
+exact Core A, Streaming and UI heads used in the local compatibility check.
+Run from the repository root. The probe deliberately has an opt-in filename
+because these upstream modules are not present on the candidate PR base.
+
+```sh
+git fetch origin refs/pull/23/head refs/pull/24/head refs/pull/27/head
+git worktree add --detach ../pretend2paint-v53-probe HEAD
+cd ../pretend2paint-v53-probe
+git merge --no-commit --no-ff 13d44f236b21e99eed1329b5140ad1b219bbdb03 ae09b38bb64c56c5072fef7472b00ada94cd5c5d bea985395df4db9098ede434fa3ab17ac515c059
+uv sync --locked
+uv run pytest tests/core/probe_v53_lobby_streaming.py
+```
+
+The probe starts four local TCP peers and routes real Core A lobby effects through
+Streaming to DEAL. It then checks Core B's private deal output through Streaming
+separately, including the host loopback. Production GameServer-to-deal wiring,
+UI and LAN behavior require additional integration.
