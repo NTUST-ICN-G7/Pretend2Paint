@@ -20,7 +20,7 @@ class Preview:
         self.root = root
         self.core = FakeVotingCore()
         self._pending: str | None = None
-        self.screen = VotingScreen(root, on_vote=self._on_vote)
+        self.screen = VotingScreen(root, on_vote=self._on_vote, on_abstain=self._on_abstain)
         self.screen.pack(fill="both", expand=True)
         self._start_round()
 
@@ -33,6 +33,10 @@ class Preview:
 
     def _on_vote(self, label: str) -> None:
         self.screen.show(self.core.vote(label))
+        self._schedule(NEXT_ROUND_MS, self._next_round)
+
+    def _on_abstain(self) -> None:
+        self.screen.show(self.core.abstain())
         self._schedule(NEXT_ROUND_MS, self._next_round)
 
     def _next_round(self) -> None:

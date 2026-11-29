@@ -141,7 +141,10 @@ class FakeVotingCore:
 
     def voting_view(self) -> NS:
         """``VOTING``：同一份畫廊，啟用投票。"""
-        state = "voted" if self.my_id in self.votes else "open"
+        if self.my_id in self.votes:
+            state = "abstained" if self.votes[self.my_id] is None else "voted"
+        else:
+            state = "open"
         return NS(
             **self._base(),
             phase="voting",
@@ -154,6 +157,11 @@ class FakeVotingCore:
     def vote(self, label: str) -> NS:
         """投一張畫；回傳已投票的畫面。"""
         self.votes[self.my_id] = label
+        return self.voting_view()
+
+    def abstain(self) -> NS:
+        """棄票（對應 ``CastVote(label=None)``）；回傳已棄票的畫面。"""
+        self.votes[self.my_id] = None
         return self.voting_view()
 
     def _options(self) -> frozenset[str]:

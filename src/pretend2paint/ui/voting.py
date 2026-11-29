@@ -89,6 +89,9 @@ class VotingModel:
     can_submit: bool
     """送出鍵能不能按：可投票、已選一張、且那張在 ``vote_options`` 裡。"""
 
+    can_abstain: bool
+    """棄票鍵能不能按：可投票且還沒送出（對應 ``CastVote(label=None)``）。"""
+
     message: str
     """畫面上方的狀態訊息。"""
 
@@ -100,6 +103,7 @@ class VoteSelection:
     attempt_id: int | None = None
     selected: str | None = None
     submitted: bool = False
+    abstained: bool = False
 
     def sync(self, view: Any) -> bool:
         """換局（``attempt_id`` 改變）就重設；回傳是否換局。
@@ -112,11 +116,18 @@ class VoteSelection:
             self.attempt_id = attempt_id
             self.selected = None
             self.submitted = False
+            self.abstained = False
         if self.selected is None:
             my_vote = getattr(view, "my_vote", None)
             if my_vote is not None:
                 self.selected = my_vote
         return changed
+
+    def abstain(self) -> None:
+        """玩家按棄票：清掉選取並鎖住，等 Core 回報。"""
+        self.selected = None
+        self.submitted = True
+        self.abstained = True
 
 
 def _vote_state(view: Any) -> str | None:
@@ -181,6 +192,7 @@ def voting_model(
     *,
     selected: str | None = None,
     submitted: bool = False,
+    abstained: bool = False,
 ) -> VotingModel:
     """把 ``PlayerView`` 轉成 Voting 畫面的內容。
 
@@ -188,13 +200,16 @@ def voting_model(
         ``vote_state``）
     :param selected: 玩家目前選取的 label（UI 本地狀態）
     :param submitted: UI 這邊是否已經按過送出（送出後鎖住，等 Core 回報）
+    :param abstained: UI 這邊是否已經按過棄票（棄票後鎖住，等 Core 回報）
     """
     phase = _phase(view)
     state = _vote_state(view)
     options = frozenset(getattr(view, "vote_options", None) or ())
     safe_label = getattr(view, "safe_label", None)
     role = getattr(view, "my_role", None)
-    items = _items(view, options=options, safe_label=safe_label, selected=selected)
+    # 棄票後不能再選：清掉畫面上的選取。
+    effective_selected = None if abstained else selected
+    items = _items(view, options=options, safe_label=safe_label, selected=effective_selected)
 
     # REVEAL：畫廊公開但投票還沒開始（同一份畫廊，只是控制停用）。
     if phase == PHASE_REVEAL:
@@ -204,17 +219,25 @@ def voting_model(
             items=items,
             selected=None,
             can_submit=False,
+            can_abstain=False,
             message=REVEAL_MESSAGE,
         )
 
-    message = SUBMITTED_MESSAGE if submitted and state == STATE_OPEN else _message(state, role)
-    can_vote = state == STATE_OPEN and not submitted and bool(options)
+    if abstained and state == STATE_OPEN:
+        message = ABSTAINED_MESSAGE
+    elif submitted and state == STATE_OPEN:
+        message = SUBMITTED_MESSAGE
+    else:
+        # Core 已經回報 voted / abstained 時，_message() 會顯示對應的等待訊息。
+        message = _message(state, role)
+    can_vote = state == STATE_OPEN and not submitted and not abstained and bool(options)
 
     return VotingModel(
         show_gallery=bool(items),
         can_vote=can_vote,
         items=items,
-        selected=selected,
-        can_submit=can_vote and selected is not None and selected in options,
+        selected=effective_selected,
+        can_submit=can_vote and effective_selected is not None and effective_selected in options,
+        can_abstain=can_vote,
         message=message,
     )

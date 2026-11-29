@@ -6,8 +6,8 @@
 畫面本身不碰 queue、不碰網路，也不判斷規則；對外只有兩件事：
 
 - ``show(view)``：收到 Core 的新 ``PlayerView`` 時呼叫，重畫畫面。
-- 建構時傳入的 ``on_vote(label)``：玩家送出投票時呼叫，參數是 Core 的畫作編號
-  （例如 ``D3``）。UI 主程式負責轉成 Core 的 ``CastVote(label=...)`` 放進 queue。
+- 建構時傳入的 ``on_vote(label)`` 與 ``on_abstain()``：玩家送出投票或棄票時呼叫，
+  由 UI 主程式轉成 Core 的 ``CastVote(label=...)`` / ``CastVote(label=None)`` 放進 queue。
 
 預覽（假資料，不需要連線）::
 
@@ -96,11 +96,19 @@ class VotingScreen(tk.Frame):
 
     :param on_vote: 玩家按下「送出投票」時呼叫，參數是畫作編號（例如 ``D3``）。
         UI 主程式負責轉成 Core 的 ``CastVote(label=...)`` 放進 queue。
+    :param on_abstain: 玩家按下「棄票」時呼叫，沒有參數。
+        UI 主程式負責轉成 Core 的 ``CastVote(label=None)`` 放進 queue。
     """
 
-    def __init__(self, master: tk.Misc, on_vote: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        master: tk.Misc,
+        on_vote: Callable[[str], None],
+        on_abstain: Callable[[], None],
+    ) -> None:
         super().__init__(master, padx=PAD, pady=PAD, bg=BG)
         self._on_vote = on_vote
+        self._on_abstain = on_abstain
         self._view: Any = None
         self._model: VotingModel | None = None
         self._state = VoteSelection()
@@ -128,10 +136,14 @@ class VotingScreen(tk.Frame):
         ).pack(pady=(0, 4))
         self._radio_frame = tk.Frame(self._vote_box, bg=BG)
         self._radio_frame.pack()
+        self._actions = tk.Frame(self._vote_box, bg=BG)
         self._submit_button = tk.Button(
-            self._vote_box, text="送出投票", width=16, command=self._submit
+            self._actions, text="送出投票", width=12, command=self._submit
         )
-        self._submit_button.pack(pady=(PAD, 0))
+        self._abstain_button = tk.Button(self._actions, text="棄票", width=8, command=self._abstain)
+        self._submit_button.pack(side="left", padx=(0, 6))
+        self._abstain_button.pack(side="left")
+        self._actions.pack(pady=(PAD, 0))
 
         # 卡片與單選共用同一個選取狀態，兩邊操作結果一致。
         self._choice = tk.StringVar(master=self, value="")
@@ -145,7 +157,12 @@ class VotingScreen(tk.Frame):
         """
         self._view = view
         self._state.sync(view)
-        model = voting_model(view, selected=self._state.selected, submitted=self._state.submitted)
+        model = voting_model(
+            view,
+            selected=self._state.selected,
+            submitted=self._state.submitted,
+            abstained=self._state.abstained,
+        )
         self._model = model
 
         key = (getattr(view, "attempt_id", None), getattr(view, "phase", None))
@@ -212,6 +229,7 @@ class VotingScreen(tk.Frame):
         if self._choice.get() != current:
             self._choice.set(current)
         self._submit_button.config(state="normal" if model.can_submit else "disabled")
+        self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
 
     @staticmethod
     def _radio_text(item: VoteItem) -> str:
@@ -235,12 +253,16 @@ class VotingScreen(tk.Frame):
             return
         self._state.selected = label
         model = voting_model(
-            self._view, selected=self._state.selected, submitted=self._state.submitted
+            self._view,
+            selected=self._state.selected,
+            submitted=self._state.submitted,
+            abstained=self._state.abstained,
         )
         self._model = model
         for card_label, card in self._cards.items():
             card.set_selected(card_label == model.selected)
         self._submit_button.config(state="normal" if model.can_submit else "disabled")
+        self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
         current = model.selected or ""
         if self._choice.get() != current:
             self._choice.set(current)
@@ -251,6 +273,15 @@ class VotingScreen(tk.Frame):
         label = self._state.selected
         self._state.submitted = True
         self._on_vote(label)
+        if self._view is not None:
+            self.show(self._view)
+
+    def _abstain(self) -> None:
+        """玩家按棄票：鎖住畫面並通知 Core（``CastVote(label=None)``）。"""
+        if self._model is None or not self._model.can_abstain:
+            return
+        self._state.abstain()
+        self._on_abstain()
         if self._view is not None:
             self.show(self._view)
 

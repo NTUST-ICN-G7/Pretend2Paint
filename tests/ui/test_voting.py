@@ -210,3 +210,45 @@ def test_selection_is_not_overwritten_by_a_later_view() -> None:
 
     assert not state.sync(NS(attempt_id=1, my_vote="D4"))
     assert state.selected == "D3"
+
+
+def test_abstain_is_available_only_while_voting_is_open() -> None:
+    assert voting_model(view()).can_abstain
+    assert not voting_model(view(vote_state="not_eligible", my_role="spy")).can_abstain
+    assert not voting_model(view(vote_options=frozenset())).can_abstain
+    assert not voting_model(view(), submitted=True).can_abstain
+    assert not voting_model(
+        view(phase="reveal", vote_state="not_eligible", vote_options=frozenset())
+    ).can_abstain
+
+
+def test_abstain_locks_the_screen_and_clears_the_pick() -> None:
+    model = voting_model(view(), selected="D3", abstained=True)
+
+    assert not model.can_vote
+    assert not model.can_submit
+    assert not model.can_abstain
+    assert model.selected is None
+    assert model.message == ABSTAINED_MESSAGE
+    assert [item.label for item in model.items if item.is_selected] == []
+
+
+def test_core_reported_abstention_waits_for_other_players() -> None:
+    model = voting_model(view(vote_state="abstained", my_vote=None))
+
+    assert not model.can_vote
+    assert model.message == ABSTAINED_MESSAGE
+
+
+def test_vote_selection_abstain_locks_and_resets_on_new_attempt() -> None:
+    state = VoteSelection()
+    state.sync(NS(attempt_id=1))
+    state.selected = "D3"
+    state.abstain()
+
+    assert state.selected is None
+    assert state.submitted and state.abstained
+    assert not state.sync(NS(attempt_id=1))
+    assert state.abstained
+    assert state.sync(NS(attempt_id=2))
+    assert not state.abstained and not state.submitted
