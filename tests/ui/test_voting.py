@@ -9,6 +9,7 @@ from pretend2paint.ui.voting import (
     VOTED_MESSAGE,
     WAITING_MESSAGE,
     VoteSelection,
+    display_label,
     voting_model,
 )
 
@@ -176,3 +177,36 @@ def test_selection_resets_on_new_attempt_only() -> None:
     assert state.sync(NS(attempt_id=2))
     assert state.selected is None
     assert not state.submitted
+
+
+def test_display_label_hides_the_internal_drawing_id() -> None:
+    assert display_label("D1") == "#1"
+    assert display_label("D12") == "#12"
+    # 認不得的格式原樣顯示，不猜。
+    assert display_label("X") == "X"
+    assert display_label("D") == "D"
+
+
+def test_items_use_the_anonymous_display_label() -> None:
+    model = voting_model(view())
+
+    assert [item.display_label for item in model.items] == ["#1", "#2", "#3", "#4"]
+    # 送給 Core 的仍然是原始編號。
+    assert [item.label for item in model.items] == ["D1", "D2", "D3", "D4"]
+
+
+def test_selection_adopts_the_vote_core_already_counted() -> None:
+    # 重新連線或 UI 重建時，Core 已經知道自己投過哪張。
+    state = VoteSelection()
+
+    assert state.sync(NS(attempt_id=1, my_vote="D4"))
+    assert state.selected == "D4"
+
+
+def test_selection_is_not_overwritten_by_a_later_view() -> None:
+    state = VoteSelection()
+    state.sync(NS(attempt_id=1, my_vote=None))
+    state.selected = "D3"
+
+    assert not state.sync(NS(attempt_id=1, my_vote="D4"))
+    assert state.selected == "D3"

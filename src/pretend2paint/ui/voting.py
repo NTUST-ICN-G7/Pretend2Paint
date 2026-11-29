@@ -7,7 +7,7 @@
 - ``VOTING``：保留同一份畫廊，啟用投票。
 
 這裡只把 Core 給的 ``PlayerView`` 轉成「畫面上要顯示什麼」，不碰 tkinter，方便測試。
-tkinter 畫面另外放（``tk_voting.py``，尚未實作）。
+tkinter 畫面另外放（``tk_voting.py``）。
 
 讀取的欄位（Core ``core/flow/views.py``，尚未合併）。全部用 ``getattr`` 讀，
 Core 合併或改欄位名稱時這個檔案不用動：
@@ -54,6 +54,9 @@ class VoteItem:
     label: str
     """畫作編號，例如 ``D1``；畫面上不顯示作者。"""
 
+    display_label: str
+    """畫面用的匿名編號，例如 ``#1``（見 ``display_label()``）。"""
+
     drawing: Drawing | None
     """畫作內容；Core 沒給時為 ``None``（顯示空白佔位）。"""
 
@@ -99,14 +102,21 @@ class VoteSelection:
     submitted: bool = False
 
     def sync(self, view: Any) -> bool:
-        """換局（``attempt_id`` 改變）就重設；回傳是否換局。"""
+        """換局（``attempt_id`` 改變）就重設；回傳是否換局。
+
+        重設後若 Core 已經回報這一局投過哪張（例如重新連線），沿用 Core 的值。
+        """
         attempt_id = getattr(view, "attempt_id", None)
-        if attempt_id == self.attempt_id:
-            return False
-        self.attempt_id = attempt_id
-        self.selected = None
-        self.submitted = False
-        return True
+        changed = attempt_id != self.attempt_id
+        if changed:
+            self.attempt_id = attempt_id
+            self.selected = None
+            self.submitted = False
+        if self.selected is None:
+            my_vote = getattr(view, "my_vote", None)
+            if my_vote is not None:
+                self.selected = my_vote
+        return changed
 
 
 def _vote_state(view: Any) -> str | None:
@@ -134,6 +144,17 @@ def _message(state: str | None, role: Any) -> str:
     return WAITING_MESSAGE
 
 
+def display_label(label: str) -> str:
+    """把 Core 的畫作編號換成畫面上的匿名編號。
+
+    Core 用 ``D1``…``Dn`` 當內部編號，畫面上依 ``ui/README.md`` 顯示 ``#1``…``#n``。
+    認不得的格式原樣顯示，不猜。
+    """
+    if len(label) > 1 and label[0] == "D" and label[1:].isdigit():
+        return f"#{label[1:]}"
+    return label
+
+
 def _items(
     view: Any,
     *,
@@ -145,6 +166,7 @@ def _items(
     return tuple(
         VoteItem(
             label=item.label,
+            display_label=display_label(item.label),
             drawing=getattr(item, "drawing", None),
             selectable=item.label in options,
             is_safe=item.label == safe_label,
