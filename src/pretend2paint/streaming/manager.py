@@ -4,11 +4,12 @@
 - 送：提供各封包的送出方法。streaming 只負責「照指定的對象送出」，不決定誰該收。
 """
 
+import asyncio
 import logging
 from collections.abc import Callable, Iterable
 from typing import Protocol
 
-from pretend2paint.common.types import Phase, PlayerId
+from pretend2paint.common.types import Phase, PlayerId, Role
 
 from .protocol import (
     BROADCAST_TYPES,
@@ -39,8 +40,10 @@ class ConnectionPool(Protocol):
 
 
 class StreamManager:
-    def __init__(self, pool: ConnectionPool) -> None:
+    def __init__(self, pool: ConnectionPool, *, local_peer_id: PlayerId | None = None) -> None:
+        """傳入本機 ID 以啟用背景事件迴圈上的本機收發。"""
         self.pool = pool
+        self._local_peer_id = local_peer_id
         self._decoders: dict[PlayerId, StreamPacketDecoder] = {}
         self._handlers: dict[int, list[Handler]] = {}
 
@@ -81,6 +84,10 @@ class StreamManager:
             )
             return
 
+        if packet_type == PacketType.ROOM_STATE and payload["owner"] != peer_id:
+            logger.warning("Room owner does not match sender %s; dropped.", peer_id)
+            return
+
         handlers = self._handlers.get(packet_type, [])
         if not handlers:
             logger.debug("No handler for packet %s from %s.", packet_name(packet_type), peer_id)
@@ -93,6 +100,18 @@ class StreamManager:
                 logger.exception("Handler for packet %s raised.", packet_name(packet_type))
 
     # ------------------------------------------------------------------ 送出（單播）
+    def send_join_room(self, target_peers: Iterable[PlayerId], nickname: str) -> None:
+        """向選定的房主送出自己的暱稱。"""
+        self._send_to(PacketType.JOIN_ROOM, {"nickname": nickname}, target_peers, single=True)
+
+    def send_update_config(self, target_peers: Iterable[PlayerId], settings: dict) -> None:
+        """向房主程式送出要變更的公開設定。"""
+        self._send_to(PacketType.UPDATE_CONFIG, {"settings": settings}, target_peers, single=True)
+
+    def send_start_game(self, target_peers: Iterable[PlayerId]) -> None:
+        """向房主程式提出開始遊戲的要求。"""
+        self._send_to(PacketType.START_GAME, {}, target_peers, single=True)
+
     def send_draw_stroke(self, target_peers: Iterable[PlayerId], stroke_data: dict) -> None:
         """送出畫筆資料。畫圖階段畫作不公開，所以只能指定對象，不能廣播。"""
         self._send_to(PacketType.DRAW_STROKE, stroke_data, target_peers)
@@ -119,9 +138,14 @@ class StreamManager:
             payload["marked"] = marked
         self._send_to(PacketType.CANVAS_SNAPSHOT, payload, target_peers)
 
-    def send_deal_word(self, target_peers: Iterable[PlayerId], text: str) -> None:
+    def send_deal_word(
+        self, target_peers: Iterable[PlayerId], text: str, *, role: Role | str | None = None
+    ) -> None:
         """房主 → 單一玩家：發題（一般玩家是答案，間諜是提示）。只允許一個對象。"""
-        self._send_to(PacketType.DEAL_WORD, {"text": text}, target_peers, single=True)
+        payload = {"text": text}
+        if role is not None:
+            payload["role"] = Role(role).value
+        self._send_to(PacketType.DEAL_WORD, payload, target_peers, single=True)
 
     def send_spy_reference(self, target_peers: Iterable[PlayerId], image: str) -> None:
         """房主 → 間諜：把盲選到的參考圖（不含作者）發給間諜。只允許一個對象。"""
@@ -136,6 +160,47 @@ class StreamManager:
         self._send_to(PacketType.SPY_GUESS, {"guess": guess}, target_peers)
 
     # ------------------------------------------------------------------ 送出（廣播）
+    def broadcast_room_state(
+        self, owner: PlayerId, accepting: bool, players: list[dict], settings: dict
+    ) -> None:
+        """公告房主、公開名單與大廳設定。"""
+        if self._local_peer_id is not None and self._local_peer_id != owner:
+            raise ValueError("room owner must be the local sender")
+        self._broadcast(
+            PacketType.ROOM_STATE,
+            {
+                "owner": owner,
+                "accepting": accepting,
+                "players": players,
+                "settings": settings,
+            },
+        )
+
+    def broadcast_round_progress(
+        self,
+        *,
+        phase: Phase | str,
+        match_id: str,
+        attempt_id: int,
+        round_no: int,
+        total_rounds: int,
+        seconds_left: int | float | None,
+    ) -> None:
+        """廣播 Core 的完整階段同步，並附舊接收端需要的 state。"""
+        phase = Phase(phase).value
+        self._broadcast(
+            PacketType.ROUND_STATE_SYNC,
+            {
+                "phase": phase,
+                "state": phase,
+                "match_id": match_id,
+                "attempt_id": attempt_id,
+                "round_no": round_no,
+                "total_rounds": total_rounds,
+                "seconds_left": seconds_left,
+            },
+        )
+
     def broadcast_round_state(self, state: Phase | str) -> None:
         """房主 → 所有人：同步目前的回合階段。
 
@@ -144,10 +209,46 @@ class StreamManager:
         self._broadcast(PacketType.ROUND_STATE_SYNC, {"state": Phase(state).value})
 
     def broadcast_round_result(
-        self, spy: PlayerId, answer: str, scores: dict[PlayerId, int]
+        self,
+        spy: PlayerId | None,
+        answer: str | None,
+        scores: dict[PlayerId, int],
+        *,
+        outcome: str | None = None,
+        hint: str | None = None,
+        spy_guess: str | None = None,
+        guess_correct: bool | None = None,
+        drawings: list[dict] | None = None,
+        violations: list[dict] | None = None,
+        removed_players: list[PlayerId] | None = None,
     ) -> None:
-        """房主 → 所有人：公布間諜、答案、得分（答案只有此時才公開）。"""
-        payload = {"spy": spy, "answer": answer, "scores": scores}
+        """房主在回合結算時廣播。作廢時傳入 ``spy=None`` 和 ``answer=None``。"""
+        payload: dict = {"scores": scores}
+        details = {
+            "spy": spy,
+            "answer": answer,
+            "hint": hint,
+            "spy_guess": spy_guess,
+            "guess_correct": guess_correct,
+            "drawings": drawings,
+        }
+        if outcome is not None:
+            payload.update(
+                outcome=outcome,
+                violations=[] if violations is None else violations,
+                removed_players=[] if removed_players is None else removed_players,
+            )
+        else:
+            if violations is not None:
+                payload["violations"] = violations
+            if removed_players is not None:
+                payload["removed_players"] = removed_players
+
+        if outcome is None or outcome == "void":
+            payload.update({key: value for key, value in details.items() if value is not None})
+        else:
+            payload.update(details)
+
         self._broadcast(PacketType.ROUND_RESULT, payload)
 
     # ------------------------------------------------------------------ 內部
@@ -167,9 +268,30 @@ class StreamManager:
         if single and len(peers) != 1:
             raise ValueError("this packet must be sent to exactly one peer")
 
-        self.pool.send_many(peers, StreamPacket.encode(packet_type, payload))
+        data = self._encode(packet_type, payload)
+        local = self._local_peer_id
+        if local is None or local not in peers:
+            self.pool.send_many(peers, data)
+            return
+
+        loop = asyncio.get_running_loop()
+        remote = [p for p in peers if p != local]
+        if remote:
+            self.pool.send_many(remote, data)
+        loop.call_soon(self.handle_incoming_data, local, data)
 
     def _broadcast(self, packet_type: int, payload: dict) -> None:
         if packet_type not in BROADCAST_TYPES:
             raise ValueError(f"packet {packet_name(packet_type)} must not be broadcast (ADR 0005)")
-        self.pool.broadcast(StreamPacket.encode(packet_type, payload))
+        data = self._encode(packet_type, payload)
+        local = self._local_peer_id
+        loop = asyncio.get_running_loop() if local is not None else None
+        self.pool.broadcast(data)
+        if loop is not None:
+            loop.call_soon(self.handle_incoming_data, local, data)
+
+    @staticmethod
+    def _encode(packet_type: int, payload: dict) -> bytes:
+        if error := payload_error(packet_type, payload):
+            raise ValueError(error)
+        return StreamPacket.encode(packet_type, payload)
