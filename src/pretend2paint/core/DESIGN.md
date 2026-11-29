@@ -1,4 +1,6 @@
-# Core 共用設計文件 v5.3（A＋B）
+# Core 共用設計文件 v5.4（A＋B）
+
+> v5.4 變更（PR #14 Streaming 意見、#22／#23 實作）：大廳封包欄位統一叫 `settings`（原 `config`）；`PlayerEngine(my_id, server_id)`；新增第 7.1 節：結算公開改以 main 的 `ROUND_RESULT`（#17）為準，`REVEAL_ALL` 併入，作廢照 ADR 0005 不公開秘密；runtime 的本機轉交只送一次（第 7.2 節）；操作回執 `ACTION_RESULT` 與請求編號 `req`（第 7.3 節，Q-12）。
 
 > v5.3 變更（對齊已合併的 `ui/README.md`，Issue #11）：「平票」改為**間諜的畫在最高票之中**；最高票都不是間諜的畫＝逃脫；**沒有任何有效票＝平票，要猜**；分數畫面改為**開房者按「下一局」**（新增 `NEXT_ROUND` 封包、`NextRound` 操作、`PlayerView.can_next_round`）。階段順序不變。
 
@@ -130,7 +132,7 @@ DRAWING、SPY_ACTION 另加 `submit_grace_seconds = 2`。
 
 1. **提交前，只能單播給本人**：答案、提示、角色。作者對應、別人的角色、選票、檢舉只存在伺服器。
 2. **提交前的畫作例外（限定接收者、不含作者、不可廣播）**：`SPY_REFERENCE`→間諜；`REVIEW_ITEM`、`GALLERY`→逐一單播給一般玩家；`SPY_GALLERY`→間諜。
-3. **提交後的公開例外**：結算提交完成後才可廣播 `REVEAL_ALL`（答案、提示、間諜、作者、違規、得票數）。
+3. **提交後的公開例外**：結算提交完成後才可廣播 `ROUND_RESULT`（正常結算含答案、提示、間諜、作者、違規、得票數；作廢只含分數與違規，見 7.1）。
 
 ---
 
@@ -699,7 +701,7 @@ class JoinRoom:
 
 @dataclass(frozen=True)
 class UpdateConfig:
-    config: GameConfig  # 只有開房者
+    settings: Mapping[str, Any]  # 只有開房者；只送要改的欄位，#5 合併後由 GameConfig 驗證
 
 
 @dataclass(frozen=True)
@@ -807,9 +809,8 @@ class GameServer:
 class PlayerEngine:
     """每位玩家（含開房者）的狀態，只知道自己該知道的。"""
 
-    def __init__(
-        self, my_id: PlayerId, server_id: PlayerId, nickname: str, is_owner: bool
-    ) -> None: ...
+    def __init__(self, my_id: PlayerId, server_id: PlayerId) -> None: ...
+    # 【v5.4】暱稱由 JoinRoom 帶入；是不是開房者看伺服器 ROOM_STATE.owner，不由本機宣稱
     def handle(self, event: Event) -> list[Effect]: ...
     def view(self) -> PlayerView: ...
 ```
@@ -828,7 +829,7 @@ class PlayerView:
     is_owner: bool
     can_start: bool  # 開房者 + 人數 4～10
     can_next_round: bool  # 【v5.3】開房者 + ROUND_END + 遊戲未結束
-    config: GameConfig | None
+    settings: Mapping[str, Any] | None  # 【v5.4】ROOM_STATE.settings 的唯讀快照
 
     my_role: Role | None
     my_text: str | None  # 答案或提示
@@ -887,10 +888,10 @@ class VoteState(StrEnum):
 | 名稱 | 方向 | 傳送 | Payload |
 | :--- | :--- | :--- | :--- |
 | `JOIN_ROOM` | P → S | 單播 | `{nickname}` |
-| `UPDATE_CONFIG` | P（開房者）→ S | 單播 | `{config}` |
+| `UPDATE_CONFIG` | P（開房者）→ S | 單播 | `{settings}`：只放要改的欄位，例如 `{rounds: 3}`、`{phase_seconds: {drawing: 45}}`【v5.4】 |
 | `START_GAME` | P（開房者）→ S | 單播 | `{}` |
 | `NEXT_ROUND` | P（開房者）→ S | 單播 | `{attempt_id}`（只在 ROUND_END 有效）【v5.3】 |
-| `ROOM_STATE` | S → P | 廣播 | `{owner, accepting, players:[{id, nickname}], config}` |
+| `ROOM_STATE` | S → P | 廣播 | `{owner, accepting, players:[{id, nickname}], settings:{rounds, phase_seconds, min_players, max_players}}`【v5.4】 |
 | `ROUND_STATE_SYNC` | S → P | 廣播 | `{match_id, attempt_id, phase, round_no, total_rounds, seconds_left}` |
 | `DEAL_WORD` | S → P | **單播** | `{attempt_id, role, text}` |
 | `CANVAS_SNAPSHOT` | P → S | 單播 | `{attempt_id, drawing}`（可重複） |
@@ -902,11 +903,72 @@ class VoteState(StrEnum):
 | `VOTE_RESULT` | S → P | 廣播 | `{attempt_id, status}` |
 | `SPY_GALLERY` | S → P（間諜） | **單播** | `{attempt_id, items:[{label, drawing}]}` |
 | `SPY_GUESS` | P → S | 單播 | `{attempt_id, text}` |
-| `REVEAL_ALL` | S → P | 廣播 | `{attempt_id, status, spy, answer, hint, items:[{label, author, drawing, flagged, is_reference}], votes:{label: n}}` |
-| `ROUND_RESULT` | S → P | 廣播 | `{attempt_id, status, normal_delta, disciplinary_delta, total_delta, scores, removed, completed_rounds}` |
+| ~~`REVEAL_ALL`~~ | — | — | 【v5.4 提案】併入 `ROUND_RESULT`，見 7.1 |
+| `ROUND_RESULT` | S → P | 廣播 | 沿用 main（`docs/protocol.md`，#17）的欄位，另加 `match_id`、`attempt_id`、`void_reason`、`deltas`、`completed_rounds`、`drawings[].drawing`、`drawings[].flagged`；見 7.1 |
 | `GAME_OVER` | S → P | 廣播 | `{reason, ranking}` |
+| `ACTION_RESULT` | S → P | **單播**給送出的人 | `{req, action, accepted, reason, attempt_id}`（見 7.3）【v5.4 提案】 |
 
 不再需要：`SPY_SELECT_REF`、`DRAW_STROKE`。
+
+### 7.1 結算公開的欄位　LEADER APPROVAL REQUIRED
+
+**現況（main）**：Streaming #17 已合併，`docs/protocol.md` 用**一個** `ROUND_RESULT` 同時帶公開資料和分數；作廢時只送 `outcome`、`scores`、`violations`、`removed_players`，不公開答案與間諜（ADR 0005 仍有效）。
+
+**A 的提案：以 main 為準，不另開一套。**
+
+1. **`REVEAL_ALL` 併入 `ROUND_RESULT`**：結算提交成功後，伺服器在進入 REVEAL 時廣播**一次** `ROUND_RESULT`。UI 的公開畫面和分數畫面都讀這一包，不需要兩種封包。
+2. **欄位名稱沿用 main，只「加」不「改名」**：
+
+| 欄位 | main 已有 | v5.4 加的 | 為什麼要加 |
+| :--- | :---: | :---: | :--- |
+| `outcome`：`escaped`／`caught`／`tie`／`void` | ✅ | | |
+| `spy`、`answer`、`hint`、`spy_guess`、`guess_correct` | ✅ | | 只在正常結算出現 |
+| `drawings[]`：`drawing_index`、`author_name`、`votes`、`marked` | ✅ | | 只在正常結算出現；`marked`＝參考圖 |
+| `violations[]`、`removed_players` | ✅ | | 正常與作廢都有 |
+| `scores`：每位玩家的**累計總分** | ✅ | | |
+| `match_id`、`attempt_id` | | ✅ | 防重播（DESIGN 第 7 節） |
+| `void_reason`：`reference`／`disconnect`，非作廢為 null | | ✅ | 兩種作廢的處罰算法不同，UI 也要顯示原因 |
+| `deltas`：每位玩家**本局**加減分 | | ✅ | UI 分數畫面要顯示「本局 ＋8」 |
+| `completed_rounds` | | ✅ | 開房者斷線時的分數快照要用（11.2） |
+| `drawings[].drawing` | | ✅ | 間諜在公開前沒看過全部的畫，公開畫面要有圖 |
+| `drawings[].flagged` | | ✅ | 公開哪幾張被確認違規 |
+
+3. **作廢照 ADR 0005，不公開秘密**：作廢只送 `outcome="void"`、`void_reason`、`scores`、`deltas`、`violations`、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
+   - `VOID_REFERENCE`：`violations` 照算（處罰照扣）。
+   - `VOID_DISCONNECT`：`violations` 為 `[]`，`deltas` 全為 0（待提交的處罰全部丟棄）。
+4. **永遠不公開**：誰投給誰、誰檢舉誰。只公開每張畫的總票數和是否被確認違規。
+5. **不偽造資料**：沒產生的東西就不放進欄位，不補白紙、不補 0 票。
+
+待組長確認後，A／B／Streaming／UI 依本表統一；程式（`MessageType.REVEAL_ALL`）在完整一局的 PR 一起移除。
+
+### 7.2 runtime：開房者本機的訊息只轉交一次
+
+開房者的 PlayerEngine 送給 GameServer 的 `Unicast`（`to == server_id`）由 runtime **在本機直接轉交**，不經過網路；GameServer 回給所有人的 `Broadcast`，runtime 送到網路給遠端玩家，同時**在本機轉交一次**給開房者的 PlayerEngine。
+
+如果 Streaming 開啟 `local_peer_id`，讓本機訊息也走「收到封包」的同一個入口，runtime 就**不要**再自己轉交，否則開房者會收到兩次（Streaming #24 的提醒）。兩種做法擇一，由 runtime 統一處理；core 不需要知道訊息是本機還是網路來的。
+
+另：玩家選房間時如何取得可信的 `server_id`（房主公告），依 Streaming #7。
+
+### 7.3 操作回執 `ACTION_RESULT`（Q-12）　PROPOSED，需 Streaming 同意
+
+**問題**（Streaming 在 #11 提出）：大廳的操作還沒有 `attempt_id`；同一局重複交畫時，UI 分不出回執對應哪一次。
+
+**做法**：每個 P → S 的操作都多帶一個 **`req`**，由 PlayerEngine 產生，每位玩家從 1 開始、每送一次加 1，整場遊戲不歸零。伺服器處理後，**單播**回執給送出的人：
+
+```text
+ACTION_RESULT {req, action, accepted, reason, attempt_id}
+  req         ：原封不動帶回，UI 靠它對應是哪一次操作
+  action      ：原本的訊息種類，例如 "vote"、"join_room"
+  accepted    ：true / false
+  reason      ：被拒絕的原因（RejectReason 的值，例如 "room_full"），接受時為 null
+  attempt_id  ：大廳的操作為 null；遊戲中的操作是當時的 attempt
+```
+
+- **大廳**：`attempt_id` 為 null，靠 `req` 就能對應。
+- **重複交畫**：每次 `CANVAS_SNAPSHOT` 的 `req` 都不同；UI 只看**最大的 `req`** 那次的結果，比它舊的回執直接忽略。
+- **投票、棄票、猜詞**：UI 送出後顯示「送出中」，收到同一個 `req` 的回執：`accepted=true` 才鎖定 VOTED／ABSTAINED；`false` 就回到 OPEN，並顯示 `reason`。
+- **不回執的情況**：訊息格式錯到讀不出 `req`、或方向錯，伺服器只記 log。
+- core 內部對應：GameServer 的 `Rejected` 加上 `req` 欄位；接受的操作另外產生 `Unicast(ACTION_RESULT)`。
 
 ---
 

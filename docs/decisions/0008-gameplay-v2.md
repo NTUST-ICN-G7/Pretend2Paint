@@ -10,7 +10,7 @@
 ## 背景
 
 原本的 `docs/game-rules.md` 只有基本流程，計分、平票、人數、斷線都標為待定。
-Core A/B 在 #11 討論後，整理出完整玩法與 Core 設計（`src/pretend2paint/core/DESIGN.md` v5.3），需要正式核准後才能實作與合併相關測試。
+Core A/B 在 #11 討論後，整理出完整玩法與 Core 設計（`src/pretend2paint/core/DESIGN.md` v5.4），需要正式核准後才能實作與合併相關測試。
 
 另外有兩個實際問題要解決：
 
@@ -58,7 +58,7 @@ Core A/B 在 #11 討論後，整理出完整玩法與 Core 設計（`src/pretend
 
 **(C) 一局結果確定後的公開例外（新增）**
 
-- 伺服器完成結算提交後，才可**廣播** `REVEAL_ALL`：答案、提示、間諜、每張畫的作者、違規標記、各畫得票數。
+- 伺服器完成結算提交後，才可**廣播** `ROUND_RESULT`：正常結算公開答案、提示、間諜、每張畫的作者、違規標記、各畫得票數；作廢結算只公開分數、違規與出局（同 ADR 0005 與 `docs/protocol.md`）。
 - 作廢局（VOID_REFERENCE、VOID_DISCONNECT）提交後同樣公開。
 - 提交前任何時候都不得廣播上述內容。
 
@@ -67,7 +67,7 @@ Core A/B 在 #11 討論後，整理出完整玩法與 Core 設計（`src/pretend
 - `common/types.py`：`Phase` 需加入 `REVIEW`，順序改為 LOBBY、DEAL、DRAWING、SPY_ACTION、REVIEW、VOTING、SPY_GUESS、REVEAL、ROUND_END（另開 PR）。
 - Streaming：新增 `REVIEW_ITEM`、`REVIEW_FLAG`、`START_GAME`、`UPDATE_CONFIG` 等封包，所有遊戲中封包帶 `match_id`、`attempt_id`（見 DESIGN.md 第 7 節）。
 - UI：新增審查畫面（逐張 5 秒、檢舉鍵）與各種等待畫面。
-- Core：依 DESIGN.md v5.3 實作；核准前，涉及上述規則數值的測試不合併。
+- Core：依 DESIGN.md v5.4 實作；核准前，涉及上述規則數值的測試不合併。
 
 ## 考慮過的其他做法
 
