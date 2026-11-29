@@ -41,3 +41,12 @@ Issue #11 [acceptance draft](https://github.com/NTUST-ICN-G7/Pretend2Paint/issue
 3. Separate foundation and candidate-only policies in small commits; preserve compatible foundation imports and candidate history/tests.
 4. Do not touch common/protocol/CI/agent configuration or other owners' implementation. Validate on a draft branch targeting PR #5, then exact-head CI and guarded fast-forward only after scope review.
 5. No production code or policy has been changed by this audit. This is not end-to-end readiness.
+
+## Foundation boundary after User Stories v0.2
+
+`part_b.foundation` groups private deals, uniform selection, manual blind picking,
+guess matching, and generic score operations. The v1.2 imports still resolve to
+the same implementations. The legacy candidate packages and tests stay intact
+until downstream callers and the leader agree on the final PR #5 merge scope.
+Keep new v5.3 behavior on a separate candidate branch. The shared `Role` is reused;
+`Phase.REVIEW`, normalized `Drawing`, and wire changes still depend on #14–#16.
