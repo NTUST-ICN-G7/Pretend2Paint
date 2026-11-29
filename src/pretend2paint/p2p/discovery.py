@@ -1,7 +1,8 @@
 """UDP broadcast node discovery。
 
-每個節點定期廣播 `Announcement`（peer_id、room、TCP port），
+每個節點定期廣播 `Announcement`（peer_id、room、TCP port；開房者另外帶房間資訊），
 並監聽同一個 port 收別人的 announcement，收到時呼叫 `on_found`。
+開房者也會回覆 `RoomBrowser.query()` 送來的房間詢問。
 """
 
 import asyncio
@@ -12,7 +13,14 @@ from collections.abc import Callable, Sequence
 from pretend2paint.common.types import PlayerId
 
 from .config import DISCOVERY_BROADCAST_ADDR, DISCOVERY_INTERVAL
-from .messages import Announcement, MessageError, decode_announcement, encode_announcement
+from .messages import (
+    Announcement,
+    MessageError,
+    RoomAd,
+    decode_announcement,
+    encode_announcement,
+    is_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +28,9 @@ type FoundHandler = Callable[[Announcement, str], None]
 """`on_found(announcement, sender_host)`。"""
 
 
-class _DiscoveryProtocol(asyncio.DatagramProtocol):
+class DatagramHandlerProtocol(asyncio.DatagramProtocol):
+    """把收到的 datagram 交給 callback（p2p 內部使用）。"""
+
     def __init__(self, on_datagram: Callable[[bytes, tuple[str, int]], None]) -> None:
         self._on_datagram = on_datagram
 
@@ -29,6 +39,29 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
 
     def error_received(self, exc: Exception) -> None:
         logger.warning("discovery socket error: %s", exc)
+
+
+async def open_udp_endpoint(
+    port: int, on_datagram: Callable[[bytes, tuple[str, int]], None]
+) -> asyncio.DatagramTransport:
+    """開一個可收廣播、可多個程式共用 port 的 UDP socket（p2p 內部使用）。"""
+    loop = asyncio.get_running_loop()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            # 讓同一台電腦能開多個節點（例如本機測試、大廳與房間同時開著）
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind(("", port))
+        sock.setblocking(False)
+    except OSError:
+        sock.close()
+        raise
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: DatagramHandlerProtocol(on_datagram), sock=sock
+    )
+    return transport
 
 
 class Discovery:
@@ -59,6 +92,7 @@ class Discovery:
         self._on_found = on_found
         self._interval = interval
         self._tcp_port = 0
+        self._room_ad: RoomAd | None = None
         self._transport: asyncio.DatagramTransport | None = None
         self._task: asyncio.Task[None] | None = None
 
@@ -67,22 +101,24 @@ class Discovery:
         """預設的廣播目標：`255.255.255.255:port`。"""
         return [(DISCOVERY_BROADCAST_ADDR, port)]
 
+    @property
+    def listen_port(self) -> int:
+        """監聽的 UDP port。"""
+        return self._listen_port
+
+    @property
+    def room_ad(self) -> RoomAd | None:
+        """目前公告的房間資訊；`None` 表示不是開房者。"""
+        return self._room_ad
+
+    @room_ad.setter
+    def room_ad(self, ad: RoomAd | None) -> None:
+        self._room_ad = ad
+
     async def start(self, tcp_port: int) -> None:
         """開始監聽並定期廣播 `tcp_port`。"""
         self._tcp_port = tcp_port
-        loop = asyncio.get_running_loop()
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
-            # 讓同一台電腦能開多個節點（例如本機測試）
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind(("", self._listen_port))
-        sock.setblocking(False)
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: _DiscoveryProtocol(self._handle_datagram), sock=sock
-        )
-        self._transport = transport
+        self._transport = await open_udp_endpoint(self._listen_port, self._handle_datagram)
         self._task = asyncio.create_task(self._announce_loop(), name="p2p-discovery")
         logger.info("discovery listening on UDP %d", self._listen_port)
 
@@ -100,14 +136,27 @@ class Discovery:
         """立刻送出一次 announcement。"""
         if self._transport is None:
             return
-        data = encode_announcement(
-            Announcement(peer_id=self._peer_id, room=self._room, tcp_port=self._tcp_port)
-        )
+        data = self._encode()
         for target in self._targets:
-            try:
-                self._transport.sendto(data, target)
-            except OSError as exc:
-                logger.warning("discovery send to %s failed: %s", target, exc)
+            self._sendto(data, target)
+
+    def _encode(self) -> bytes:
+        return encode_announcement(
+            Announcement(
+                peer_id=self._peer_id,
+                room=self._room,
+                tcp_port=self._tcp_port,
+                room_ad=self._room_ad,
+            )
+        )
+
+    def _sendto(self, data: bytes, target: tuple[str, int]) -> None:
+        if self._transport is None:
+            return
+        try:
+            self._transport.sendto(data, target)
+        except OSError as exc:
+            logger.warning("discovery send to %s failed: %s", target, exc)
 
     async def _announce_loop(self) -> None:
         while True:
@@ -115,6 +164,11 @@ class Discovery:
             await asyncio.sleep(self._interval)
 
     def _handle_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
+        if is_query(data):
+            # 只有開房者回覆房間詢問，直接單播回去
+            if self._room_ad is not None:
+                self._sendto(self._encode(), addr)
+            return
         try:
             ann = decode_announcement(data)
         except MessageError as exc:
