@@ -54,6 +54,7 @@ class App:
         self._started: dict[Screen, Any] = {}
         """畫圖畫面目前是為哪一局開始的；同一局重送不可清掉畫布。"""
 
+        force_light(root)
         root.title("Pretend2Paint")
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         self._body = tk.Frame(root)
@@ -226,6 +227,19 @@ class App:
             self._drawing.submit_drawing()
         elif self._current is self._spy_drawing:
             self._spy_drawing.submit_drawing()
+
+
+def force_light(root: tk.Tk) -> None:
+    """macOS 深色模式下仍用淺色外觀。
+
+    各畫面的背景是固定的淺色，文字卻多半用系統預設色，深色模式會變成白底白字。
+    """
+    if root.tk.call("tk", "windowingsystem") != "aqua":
+        return
+    try:
+        root.tk.call("::tk::unsupported::MacWindowStyle", "appearance", root, "aqua")
+    except tk.TclError:
+        logger.warning("無法切換成淺色外觀", exc_info=True)
 
 
 def _clear(frame: tk.Misc) -> None:
