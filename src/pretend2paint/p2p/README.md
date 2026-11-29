@@ -4,7 +4,7 @@
 
 ## 概觀
 
-- **做什麼**：用 UDP broadcast 在區網找到其他節點，和每個節點維持一條 TCP 連線（full-mesh），
+- **做什麼**：用 UDP broadcast 在區網找到房間與節點，和同房間的每個節點維持一條 TCP 連線（full-mesh），
   送收 **raw bytes**，並通知上層節點加入 / 離開。
 - **不做什麼**：不管封包格式（framing、JSON）、不管遊戲規則，也不決定「該送給誰」。
 - **分層位置**：最底層（只依賴 `common`）。`streaming` 呼叫 p2p 送資料；p2p 收到資料時呼叫
@@ -41,7 +41,36 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-和 `streaming` 接起來（在 `__main__.py`）：
+### 房間：開房、列出、加入（issue #7）
+
+**房間 ID 就是開房者的 peer_id**，所以選定房間就等於知道房主：core 的 `server_id = room_id`。
+
+```python
+from pretend2paint.p2p import ConnectionPool, RoomBrowser, local_ip_addresses
+
+# 開房者
+pool = ConnectionPool.host_room("小明的房間")  # room == pool.peer_id
+await pool.start()
+print("別人可以輸入的 IP：", local_ip_addresses())
+pool.set_room_info("小明的房間", players=3)  # 名單變動時更新
+pool.set_room_info("小明的房間", open=False, players=3)  # 開始遊戲後
+
+# 其他玩家：大廳
+browser = RoomBrowser()
+browser.add_rooms_changed_handler(lambda rooms: print(rooms))  # 由 __main__ 轉給 UI
+await browser.start()
+# info = browser.rooms[i]                      # 從清單選
+# info = await browser.query("192.168.0.12")   # 或手動輸入開房者 IP
+await browser.stop()
+
+# 加入
+pool = ConnectionPool(room=info.room_id)
+await pool.start()
+await pool.connect(info.host, info.port)  # 直接連房主；其他成員靠 discovery 自動連上
+# core：PlayerEngine(pool.peer_id, server_id=info.room_id)
+```
+
+### 和 `streaming` 接起來（在 `__main__.py`）
 
 ```python
 pool = ConnectionPool()
@@ -60,7 +89,7 @@ await pool.start()
 | 參數 | 型別 | 說明 |
 | :--- | :--- | :--- |
 | `peer_id` | `PlayerId \| None` | 自己的 id；省略時自動產生 uuid4 hex。**這個 id 就是全遊戲用的 `PlayerId`** |
-| `room` | `str` | 網路分區名稱。只會和同 `room` 的節點互連（同一區網開多場遊戲時用） |
+| `room` | `str` | 房間 ID，只會和同 `room` 的節點互連。開房者的 `room` 是自己的 `peer_id`（用 `host_room()`），加入者用 `RoomInfo.room_id` |
 | `host` | `str` | TCP 監聽位址 |
 | `port` | `int` | TCP 監聽 port；`0` = 由系統挑，實際 port 由 discovery 公告 |
 | `discovery` | `bool` | 是否啟用 UDP broadcast discovery |
@@ -80,6 +109,18 @@ await pool.start()
 | `listen_port` | `int` | 實際監聽的 TCP port（`start()` 前為 0） |
 | `peers` | `frozenset[PlayerId]` | 目前已連線（handshake 完成）的 peer，不含自己 |
 | `is_running` | `bool` | 是否已 `start()` 且尚未 `stop()` |
+| `is_room_owner` | `bool` | 自己是不是開房者（`room == peer_id`） |
+| `room_info` | `RoomAd \| None` | 目前公告的房間資訊；不是開房者或還沒設定時為 `None` |
+| `discovery_port` | `int \| None` | UDP discovery port；沒有啟用 discovery 時為 `None` |
+
+#### `classmethod host_room(name: str, *, peer_id: PlayerId | None = None, **kwargs) -> ConnectionPool`
+- 用途：建立開房者的連線池：`room` 設成自己的 `peer_id`，並公告房間名稱。其餘參數同建構子（不可傳 `room`）。
+- 例外 / 錯誤：`ValueError`：房間名稱不是 1～32 字，或傳了 `room`。
+
+#### `set_room_info(name: str, *, open: bool = True, players: int = 0) -> None`
+- 用途：開房者更新 discovery 公告裡的房間資訊，會立刻廣播一次。**只放公開資訊**。
+- 何時呼叫：名單變動時更新 `players`；開始遊戲後設 `open=False`。
+- 例外 / 錯誤：`ValueError`：不是開房者，或參數不合法。
 
 #### `async start() -> None`
 - 用途：開 TCP server，並開始 UDP discovery（廣播自己、收到別人的公告就自動連線）。
@@ -123,6 +164,41 @@ await pool.start()
 - 何時呼叫：連續送大量資料（例如畫作快照）之後 `await pool.drain()`，避免緩衝區一直成長。小訊息不用呼叫。
 - 執行緒：asyncio 執行緒，`await`。
 - 例外 / 錯誤：`PeerNotConnectedError`：指定的 peer 不在線。等待中連線斷掉不會丟例外（會另外收到 `peer_left`）。
+
+### `RoomBrowser(*, discovery_port=50505, ttl=3.5)`
+大廳用：只監聽 discovery，不加入任何房間，收到開房者的公告就加進清單。房間成員的公告不會出現在清單。
+加入房間後請 `stop()`。所有方法都在背景 asyncio 執行緒呼叫。
+
+| 參數 | 型別 | 說明 |
+| :--- | :--- | :--- |
+| `discovery_port` | `int` | 要和 `ConnectionPool` 的 `discovery_port` 相同 |
+| `ttl` | `float` | 超過幾秒沒再看到某房間的公告，就從清單移除 |
+
+| 成員 | 說明 |
+| :--- | :--- |
+| `async start()` / `async stop()` | 開始 / 停止監聽。`start()` 重複呼叫丟 `RuntimeError`；`stop()` 可重複呼叫並清空清單 |
+| `rooms -> list[RoomInfo]` | 目前看得到的房間，依名稱排序 |
+| `add_rooms_changed_handler(handler)` | `RoomsChangedHandler = Callable[[list[RoomInfo]], None]`，房間新增、更新、消失時呼叫 |
+| `async query(host, *, port=None, timeout=2.0) -> RoomInfo` | 手動輸入開房者 IP：直接詢問那台，區網擋廣播時也能用。`TimeoutError`：對方沒有回覆（不是開房者、被防火牆擋、IP 打錯）；`RuntimeError`：尚未 `start()` |
+
+### `RoomInfo`（frozen dataclass）
+| 欄位 | 型別 | 說明 |
+| :--- | :--- | :--- |
+| `room_id` | `PlayerId` | 房間 ID，**等於開房者的 peer_id，也就是 core 的 `server_id`** |
+| `name` | `str` | 房間名稱 |
+| `open` | `bool` | 是否還接受加入 |
+| `players` | `int` | 目前人數（開房者回報） |
+| `host` / `port` | `str` / `int` | 開房者的 IP 與 TCP port，加入時 `await pool.connect(host, port)` |
+
+### `RoomAd(name: str, open: bool = True, players: int = 0)`
+`ConnectionPool.room_info` 的型別（frozen dataclass）。
+
+### `local_ip_addresses() -> list[str]`
+本機的區網 IPv4 位址（不含 127.x）。給開房者顯示，讓別人手動輸入；找不到時回傳空 list。
+
+### 已知限制：身分沒有加密驗證
+p2p 的 peer_id 是各節點自己宣告的，改過程式的人可以冒用別人的 peer_id（包括房主）。
+這與 ADR 0007「開房者可以作弊」是同一個等級，課堂專案接受。
 
 ### 例外
 
@@ -168,8 +244,10 @@ await pool.start()
 ## 運作方式（給好奇的人）
 
 1. **Discovery**：每隔 `discovery_interval` 秒對 `255.255.255.255:discovery_port` 廣播
-   `{"app", "v", "kind": "announce", "peer_id", "room", "port"}`（JSON）。收到同 `room` 的公告後，
-   由 `peer_id` 較小的一方主動用 TCP 連線。
+   `{"app", "v", "kind": "announce", "peer_id", "room", "port"}`（JSON），開房者另外帶
+   `"host": {"name", "open", "players"}`（且必須 `room == peer_id`）。收到同 `room` 的公告後，
+   由 `peer_id` 較小的一方主動用 TCP 連線。`RoomBrowser.query()` 從臨時 port 送
+   `{"app", "v", "kind": "query"}` 到開房者的 discovery port，開房者直接把自己的公告單播回去。
 2. **Handshake**：TCP 連上後雙方互送 `b"P2PH" + 2-byte 長度 + JSON {"peer_id", "room", "port"}`，
    驗證通過才算 `joined`。
 3. **之後**連線上傳 p2p frame：`1-byte type + 4-byte length + payload`。`DATA`（0x01）的 payload
@@ -184,8 +262,12 @@ await pool.start()
 在多台電腦（同一個區網 / Wi-Fi）各開一個：
 
 ```bash
-uv run python -m pretend2paint.p2p            # 預設開啟 discovery
-uv run python -m pretend2paint.p2p --help     # 所有參數
+uv run python -m pretend2paint.p2p --create "小明的房間"   # 開房
+uv run python -m pretend2paint.p2p --rooms                 # 列出區網上的房間
+uv run python -m pretend2paint.p2p --join <room_id 開頭>    # 從清單加入
+uv run python -m pretend2paint.p2p --join <開房者 IP>      # 手動輸入 IP 加入
+uv run python -m pretend2paint.p2p                         # 不分房間，所有節點互連
+uv run python -m pretend2paint.p2p --help                  # 所有參數
 ```
 
 | 輸入 | 動作 |
@@ -199,7 +281,8 @@ uv run python -m pretend2paint.p2p --help     # 所有參數
 
 測試清單：
 
-1. 兩台以上啟動後，幾秒內彼此出現 `* joined`（discovery 正常）。
+1. 一台 `--create`，其他台 `--rooms` 看得到房間；用 `--join` 加入後，所有人彼此出現 `* joined`。
+   `--rooms` 看不到 → 改用 `--join <開房者 IP>`（開房者畫面上有印 IP）。
 2. 沒有出現：用畫面上印的 IP 與 port 打 `/connect`。可以連上 → 網路擋了 UDP broadcast；連不上 → 防火牆或 AP 隔離（client isolation）。
 3. `/to` 只有指定的那台收到；一般文字所有人都收到。
 4. `/big 20` 對方收到 `<20,971,520 bytes>`。
@@ -220,8 +303,11 @@ uv run python -m pretend2paint.p2p --help     # 所有參數
 **提供給 `core` / `ui`**（透過 `__main__.py` 轉接、經 `queue.Queue` 給 UI）：
 
 - `peer_id` 就是 `PlayerId`；`peers` 是目前在線名單。
-- `peer_joined` / `peer_left` 可用於大廳名單與斷線處理。**房主斷線**時 p2p 只負責通知
-  `peer_left(host_id)`，要換房主或結束遊戲由 core 決定。
+- **`server_id` = 選定房間的 `RoomInfo.room_id`**；開房者自己的 `server_id` 就是自己的 `peer_id`（#7）。
+- UI 的大廳：房間清單來自 `RoomBrowser`；手動加入輸入開房者 IP（`query()`）；開房者的等待畫面顯示
+  `local_ip_addresses()`。
+- `peer_joined` / `peer_left` 可用於大廳名單與斷線處理。**房主斷線**時 p2p 只通知
+  `peer_left(host_id)`；依 #8，遊戲直接結束。
 
 **需要別人提供**：無。
 
@@ -230,5 +316,5 @@ uv run python -m pretend2paint.p2p --help     # 所有參數
 - [x] 寫入的背壓：`drain()` 與 `max_write_buffer`
 - [ ] 斷線自動重連（目前靠 discovery 再次公告後重新連上，會得到新的 `joined`）
 - [x] Heartbeat：2 秒一次、10 秒沒回應判定斷線（#8 核准）
-- [ ] Discovery 是否帶房間資訊 / 暱稱（待 #7）
+- [x] 房間清單：`host_room()`、`RoomBrowser`、手動輸入 IP（#7 核准）
 - [ ] 實機多台電腦、跨作業系統（Windows / macOS）的區網測試：用上面的實機測試工具
