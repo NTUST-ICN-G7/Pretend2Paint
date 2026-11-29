@@ -34,7 +34,7 @@ settings, phase scheduling, moderation disclosure and packets remain with the
 corresponding module owners. Drawing completion uses the shared types merged
 through #15. Candidate settlement statuses are internal.
 
-The finite reference model applies the design's score table independently of the
+For 4, 7, and 10 players, the finite reference model applies the design's score table independently of the
 implementation. The state tests check the committed snapshot after each event,
 including duplicate and out-of-order events. This follows the documented practice
 of checking invariants after every transition in [Hypothesis](https://hypothesis.readthedocs.io/en/latest/stateful.html).
@@ -60,7 +60,7 @@ uv sync --locked
 uv run pytest tests/core/probe_v53_lobby_streaming.py
 ```
 
-The probe starts four local TCP peers and routes real Core A lobby effects through
+The parameterized probe starts 4, 7, or 10 local TCP peers and routes Core A lobby effects through
 Streaming to DEAL. It then checks Core B's private deal output through Streaming
 separately, including the host loopback. Production GameServer-to-deal wiring,
 UI and LAN behavior require additional integration.

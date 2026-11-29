@@ -5,6 +5,8 @@ from collections import Counter
 from random import Random
 from unittest.mock import Mock
 
+import pytest
+
 from pretend2paint.common.types import BLANK_DRAWING, Drawing, Phase, Stroke
 from pretend2paint.core import flow
 from pretend2paint.core.part_b import WordCard, deal_words
@@ -18,10 +20,11 @@ CLIENT_ACTIONS = {"JOIN_ROOM", "UPDATE_CONFIG", "START_GAME"}
 SERVER_UPDATES = {"ROOM_STATE", "ROUND_STATE_SYNC"}
 
 
-async def _run_lobby_and_private_deal():
+async def _run_lobby_and_private_deal(player_count):
+    player_ids = (HOST, *(f"p{number}" for number in range(2, player_count + 1)))
     server = flow.GameServer(HOST, Random(14))
-    engines = {pid: flow.PlayerEngine(pid, server_id=HOST) for pid in IDS}
-    pools = {pid: ConnectionPool(pid, host="127.0.0.1", discovery=False) for pid in IDS}
+    engines = {pid: flow.PlayerEngine(pid, server_id=HOST) for pid in player_ids}
+    pools = {pid: ConnectionPool(pid, host="127.0.0.1", discovery=False) for pid in player_ids}
     streams = {pid: StreamManager(pool, local_peer_id=pid) for pid, pool in pools.items()}
     traffic = asyncio.Queue()
     deliveries = Counter()
@@ -83,17 +86,17 @@ async def _run_lobby_and_private_deal():
                     ),
                 )
             await pool.start()
-        for pid in IDS[1:]:
+        for pid in player_ids[1:]:
             await pools[pid].connect("127.0.0.1", pools[HOST].listen_port)
 
-        for size, pid in enumerate(IDS, 1):
+        for size, pid in enumerate(player_ids, 1):
             dispatch(pid, engines[pid].handle(flow.JoinRoom("同名")))
             await pump_until(
                 lambda size=size: all(
                     len(engine.view().players) == size for engine in engines.values()
                 )
             )
-        expected_names = ["同名", "同名 (2)", "同名 (3)", "同名 (4)"]
+        expected_names = ["同名", *(f"同名 ({number})" for number in range(2, player_count + 1))]
         for engine in engines.values():
             assert [player.nickname for player in engine.view().players] == expected_names
 
@@ -111,33 +114,36 @@ async def _run_lobby_and_private_deal():
                 engine.view().round_no,
                 engine.view().total_rounds,
             ) == (1, 1, 3)
-        assert all(deliveries[HOST, "JOIN_ROOM", player] == 1 for player in IDS)
+        assert all(deliveries[HOST, "JOIN_ROOM", player] == 1 for player in player_ids)
         assert deliveries[HOST, "UPDATE_CONFIG", HOST] == 1
         assert deliveries[HOST, "START_GAME", HOST] == 1
-        assert all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 1 for pid in IDS)
+        assert all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 1 for pid in player_ids)
 
         # Core A's current flow.GameServer ends at phase sync. Exercise the separate
         # Core B deal-to-Streaming port without pretending that A calls it yet.
-        expected_deals = deal_words(IDS, HOST, WordCard("西瓜", "兩字水果"))
+        expected_deals = deal_words(player_ids, HOST, WordCard("西瓜", "兩字水果"))
         for pid, deal in expected_deals.items():
             streams[HOST].send_deal_word([pid], deal.text, role=deal.role)
         # A follow-up sync acts as a FIFO barrier after each private send.
         round_sync.pop("state")
         streams[HOST].broadcast_round_progress(**round_sync)
-        await pump_until(lambda: all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 2 for pid in IDS))
+        await pump_until(
+            lambda: all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 2 for pid in player_ids)
+        )
         assert deals == {
             pid: {"text": deal.text, "role": deal.role.value}
             for pid, deal in expected_deals.items()
         }
-        assert all(deliveries[pid, "DEAL_WORD", HOST] == 1 for pid in IDS)
+        assert all(deliveries[pid, "DEAL_WORD", HOST] == 1 for pid in player_ids)
         assert traffic.empty()
     finally:
         for pool in pools.values():
             await pool.stop()
 
 
-def test_lobby_and_private_deal_over_four_localhost_connections():
-    asyncio.run(asyncio.wait_for(_run_lobby_and_private_deal(), timeout=10))
+@pytest.mark.parametrize("player_count", [4, 7, 10])
+def test_lobby_and_private_deal_over_localhost_connections(player_count):
+    asyncio.run(asyncio.wait_for(_run_lobby_and_private_deal(player_count), timeout=10))
 
 
 def test_core_a_codec_and_core_b_drawing_completion_share_one_model():

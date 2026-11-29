@@ -166,10 +166,11 @@ def test_review_plan_limits_and_stable_eligibility(n, quota, threshold):
         resolve_review(state, plan, authors, {min(plan.eligible): ("d1", "d1")})
 
 
+@pytest.mark.parametrize("player_count", [4, 7, 10])
 @pytest.mark.parametrize("actions", list(product(RoundStatus, repeat=3)))
-def test_settlement_model_and_replayed_events(actions):
-    players = ("p0", "p1", "p2", "p3")
-    authors = dict(zip(("d0", "d1", "d2", "d3"), players, strict=True))
+def test_settlement_model_and_replayed_events(actions, player_count):
+    players = tuple(f"p{index}" for index in range(player_count))
+    authors = {f"d{index}": player for index, player in enumerate(players)}
     state = CommittedState(
         MATCH, RoundProgress(3), dict.fromkeys(players, 0), {}, ModerationLedger()
     )
@@ -178,7 +179,11 @@ def test_settlement_model_and_replayed_events(actions):
         opened = state.begin_attempt()
         plan = make_plan(opened, players, authors)
         # Prepare a flagged reference even on disconnect to check that pending data is discarded.
-        votes = {"p1": ("d1",), "p2": ("d1",)} if action != RoundStatus.SCORED else {}
+        votes = (
+            {player: ("d1",) for player in players[1 : plan.threshold + 1]}
+            if action != RoundStatus.SCORED
+            else {}
+        )
         pending = resolve_review(opened, plan, authors, votes)
         normal = BallotResult({"p1": None}, True) if action == RoundStatus.SCORED else None
         base = dict(match_id=MATCH, attempt_id=number, players=players)
@@ -207,7 +212,9 @@ def test_settlement_model_and_replayed_events(actions):
         assert settlement.status == action
         state = settlement.state
         assert opened.board["p0"] == (board_spy - int(action == RoundStatus.SCORED))
-        assert state.board == {"p0": board_spy, "p1": board_marked, "p2": 0, "p3": 0}
+        expected_board = dict.fromkeys(players, 0)
+        expected_board.update(p0=board_spy, p1=board_marked)
+        assert state.board == expected_board
         assert state.spy_history.get("p0", 0) == completed
         assert state.progress.attempts_started == state.progress.attempts_settled == number
         assert state.progress.completed_rounds == completed
