@@ -5,7 +5,7 @@ from typing import Final
 APP_ID: Final = "pretend2paint"
 """Discovery 與 handshake 用的應用程式識別字，用來忽略其他程式的封包。"""
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 3
 """p2p 自己的版本號（handshake / discovery 格式），與 streaming 的封包格式無關。"""
 
 DEFAULT_ROOM: Final = "default"
@@ -22,8 +22,14 @@ CONNECT_TIMEOUT: Final = 3.0
 HANDSHAKE_TIMEOUT: Final = 3.0
 """等待對方 handshake 的逾時秒數。"""
 
-READ_CHUNK_SIZE: Final = 64 * 1024
-"""每次從 socket 讀取的最大 bytes 數。"""
+MAX_FRAME_SIZE: Final = 64 * 1024
+"""handshake 之後每個 p2p frame 的 payload 上限（bytes）；較大的資料會切成多個 frame。"""
+
+HEARTBEAT_INTERVAL: Final = 2.0
+"""每隔幾秒對每條連線送一次心跳。"""
+
+HEARTBEAT_TIMEOUT: Final = 10.0
+"""連續幾秒沒收到對方任何資料（含心跳）就判定斷線，觸發 `peer_left`。見 issue #8。"""
 
 MAX_WRITE_BUFFER: Final = 32 * 1024 * 1024
 """每條連線尚未送出的資料上限（bytes）。超過代表對方太久沒讀，直接斷線保護記憶體。"""
@@ -46,3 +52,12 @@ DISCOVERY_INTERVAL: Final = 1.0
 
 DISCOVERY_MAX_SIZE: Final = 1024
 """Discovery datagram 的長度上限（bytes）。"""
+
+ROOM_NAME_MAX_LEN: Final = 32
+"""房間名稱的最大字元數。"""
+
+ROOM_TTL: Final = 3.5
+"""RoomBrowser：超過幾秒沒再看到房間公告就從清單移除。"""
+
+QUERY_TIMEOUT: Final = 2.0
+"""RoomBrowser.query()：等開房者回覆的秒數。"""

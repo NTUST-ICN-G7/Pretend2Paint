@@ -8,8 +8,11 @@ import pytest
 
 from pretend2paint.p2p import ConnectionPool, HandshakeError, PeerNotConnectedError
 from pretend2paint.p2p.messages import (
+    FRAME_DATA,
+    FRAME_PING,
     HANDSHAKE_HEADER_SIZE,
     Hello,
+    encode_frame_header,
     encode_hello,
     parse_hello_header,
 )
@@ -304,3 +307,123 @@ def test_write_buffer_overflow_disconnects_slow_peer() -> None:
             server.close()
 
     asyncio.run(scenario())
+
+
+async def fake_peer_server(
+    behaviour: Callable[[asyncio.StreamReader, asyncio.StreamWriter], object],
+) -> tuple[asyncio.Server, int]:
+    """假的節點：完成 handshake（peer_id="z"）後交給 behaviour。"""
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        header = await reader.readexactly(HANDSHAKE_HEADER_SIZE)
+        await reader.readexactly(parse_hello_header(header))
+        writer.write(encode_hello(Hello("z", "default", 0)))
+        try:
+            await behaviour(reader, writer)  # type: ignore[misc]
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, LOCALHOST, 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+def test_heartbeat_timeout_disconnects_silent_peer() -> None:
+    """對方完成 handshake 後完全不送資料（例如斷電、Wi-Fi 中斷）：逾時後觸發 peer_left。"""
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+
+        async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await release.wait()
+
+        server, port = await fake_peer_server(silent)
+        a = make_pool("a", heartbeat_interval=0.05, heartbeat_timeout=0.3)
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            await wait_until(lambda: ra.left == ["z"], timeout=3)
+            assert 0.25 <= loop.time() - start < 2
+            assert a.peers == frozenset()
+        finally:
+            release.set()
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_heartbeat_keeps_idle_connection_alive() -> None:
+    async def scenario() -> None:
+        kw = {"heartbeat_interval": 0.05, "heartbeat_timeout": 0.3}
+        a, b = make_pool("a", **kw), make_pool("b", **kw)
+        ra, rb = Recorder(a), Recorder(b)
+        await a.start()
+        await b.start()
+        try:
+            await a.connect(LOCALHOST, b.listen_port)
+            await asyncio.sleep(1.0)  # 遠超過 timeout，但心跳持續
+            assert a.peers == {"b"} and b.peers == {"a"}
+            assert ra.left == [] and rb.left == []
+            assert rb.data == {}  # 心跳不會交給上層
+        finally:
+            await a.stop()
+            await b.stop()
+
+    asyncio.run(scenario())
+
+
+def test_ping_frames_from_peer_count_as_alive_and_data_is_delivered() -> None:
+    async def scenario() -> None:
+        release = asyncio.Event()
+
+        async def pinger(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            for _ in range(10):
+                writer.write(encode_frame_header(FRAME_PING, 0))
+                await asyncio.sleep(0.05)
+            writer.write(encode_frame_header(FRAME_DATA, 2) + b"hi")
+            await release.wait()
+
+        server, port = await fake_peer_server(pinger)
+        a = make_pool("a", heartbeat_interval=0.05, heartbeat_timeout=0.2)
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            await wait_until(lambda: ra.data.get("z") == b"hi")
+            assert ra.left == []  # 0.5 秒 > timeout，但一直有 PING
+        finally:
+            release.set()
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_invalid_frame_disconnects() -> None:
+    async def scenario() -> None:
+        async def garbage(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.write(b"\x7f\x00\x00\x00\x00")  # 未知 frame 類型
+            await asyncio.sleep(1)
+
+        server, port = await fake_peer_server(garbage)
+        a = make_pool("a")
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            await wait_until(lambda: ra.left == ["z"])
+        finally:
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_invalid_heartbeat_params() -> None:
+    with pytest.raises(ValueError):
+        ConnectionPool("a", discovery=False, heartbeat_interval=1, heartbeat_timeout=1)
+    with pytest.raises(ValueError):
+        ConnectionPool("a", discovery=False, heartbeat_interval=0, heartbeat_timeout=1)
