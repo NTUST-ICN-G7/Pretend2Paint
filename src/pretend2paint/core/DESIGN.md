@@ -1,4 +1,6 @@
-# Core 共用設計文件 v5.4（A＋B）
+# Core 共用設計文件 v5.4.1（A＋B）
+
+> v5.4.1 變更（#14 B 的審查）：第 1 節第 17 條改指向 7.1 的作廢欄位；7.1 補「受處分玩家」的公開範圍；7.3 補協定版本（同版本才能組房）、回執綁定範圍、同一 `req` 不重複套用。
 
 > v5.4 變更（PR #14 Streaming 意見、#22／#23 實作）：大廳封包欄位統一叫 `settings`（原 `config`）；`PlayerEngine(my_id, server_id)`；新增第 7.1 節：結算公開改以 main 的 `ROUND_RESULT`（#17）為準，`REVEAL_ALL` 併入，作廢照 ADR 0005 不公開秘密；runtime 的本機轉交只送一次（第 7.2 節）；操作回執 `ACTION_RESULT` 與請求編號 `req`（第 7.3 節，Q-12）。
 
@@ -42,7 +44,7 @@
 | 14 | 猜詞 | 正規化（NFKC、去空白、小寫）後等於答案或別名才算對；逾時＝猜錯；間諜猜詞時只看得到**沒被判違規**的畫 |
 | 15 | 公開 | 結果鎖定後，所有畫作（含違規的）、作者、答案、間諜公開給所有人 |
 | 16 | 回合 | 分數畫面（ROUND_END）沒有倒數，**開房者按「下一局」**才開始下一局（作廢局的「繼續」也是）。完成 **5** 回合結束（作廢局不算）；demo 可設 2。顯示的回合編號在每局開始時固定（＝已完成回合＋1），作廢補局沿用同一個編號 |
-| 17 | 斷線 | 以**結算提交點**為界（第 11 節）：**提交前**任一玩家斷線 → 本局作廢（VOID_DISCONNECT）：公布本局資訊、完全不計分（含本局審查處罰）、不算完成回合；**提交後**（REVEAL、ROUND_END）斷線 → 本局結果照算，下一局開始前移除該玩家。人數 < 4 → 遊戲結束。開房者（伺服器）斷線 → 遊戲結束。不重連；遊戲中不能加入 |
+| 17 | 斷線 | 以**結算提交點**為界（第 11 節）：**提交前**任一玩家斷線 → 本局作廢（VOID_DISCONNECT）：只公開第 7.1 節的作廢欄位（不公開答案、提示、間諜、作者）、完全不計分（含本局審查處罰）、不算完成回合；**提交後**（REVEAL、ROUND_END）斷線 → 本局結果照算，下一局開始前移除該玩家。人數 < 4 → 遊戲結束。開房者（伺服器）斷線 → 遊戲結束。不重連；遊戲中不能加入 |
 | 18 | 最終排名 | 只列遊戲結束時仍在場的玩家；被踢出或中途離開的人顯示在「已離開」清單（保留歷史分數），不參與名次與冠軍 |
 
 ### 核准狀態
@@ -642,7 +644,7 @@ while not progress.finished and len(players) >= config.min_players:
 # 提交點之前有人斷線：
 #   settled = settle_void_disconnect(progress=progress, players=players,
 #                                    spy_history=history, ledger=ledger)   # ledger＝上次提交的
-#   公布本局資訊 → A 從名單移除該玩家 → 人數 < 4 就結束
+#   公開 7.1 的作廢欄位 → A 從名單移除該玩家 → 人數 < 4 就結束
 # 提交點之後有人斷線：本局照常 REVEAL / ROUND_END，下一局 DEAL 前移除
 
 active_board = {p: s for p, s in board.items() if p in players}
@@ -936,8 +938,11 @@ class VoteState(StrEnum):
 3. **作廢照 ADR 0005，不公開秘密**：作廢只送 `outcome="void"`、`void_reason`、`scores`、`deltas`、`violations`、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
    - `VOID_REFERENCE`：`violations` 照算（處罰照扣）。
    - `VOID_DISCONNECT`：`violations` 為 `[]`，`deltas` 全為 0（待提交的處罰全部丟棄）。
-4. **永遠不公開**：誰投給誰、誰檢舉誰。只公開每張畫的總票數和是否被確認違規。
-5. **不偽造資料**：沒產生的東西就不放進欄位，不補白紙、不補 0 票。
+4. **受處分的玩家可以公開**（建議，待組長確認）：`violations[]` 照 main 的格式帶 `player_id`、`name`、`strikes`、`penalty`，讓大家知道「誰被扣 15 分、記點第幾次」，否則分數變化和兩次出局都無法解釋；而且 `removed_players` 本來就會公開被移出的人，隱去識別也藏不住。公開的只有「誰受處分」，**不公開是哪一張畫（label）**，正常結算以外也不公開其他畫的作者。
+   - 副作用：`VOID_REFERENCE` 時，大家會知道受處分的人是參考圖作者、也就是一般玩家。這一局已作廢，下一局會重抽題目和間諜，所以不影響之後的遊戲。
+   - `VOID_DISCONNECT`：`violations=[]`，零罰分。
+5. **永遠不公開**：誰投給誰、誰檢舉誰。只公開每張畫的總票數和是否被確認違規。
+6. **不偽造資料**：沒產生的東西就不放進欄位，不補白紙、不補 0 票。
 
 待組長確認後，A／B／Streaming／UI 依本表統一；程式（`MessageType.REVEAL_ALL`）在完整一局的 PR 一起移除。
 
@@ -953,7 +958,7 @@ class VoteState(StrEnum):
 
 **問題**（Streaming 在 #11 提出）：大廳的操作還沒有 `attempt_id`；同一局重複交畫時，UI 分不出回執對應哪一次。
 
-**做法**：每個 P → S 的操作都多帶一個 **`req`**，由 PlayerEngine 產生，每位玩家從 1 開始、每送一次加 1，整場遊戲不歸零。伺服器處理後，**單播**回執給送出的人：
+**做法**：每個 P → S 的操作都多帶一個 **`req`**，由 PlayerEngine 產生，每位玩家**在同一個房間連線**內從 1 開始、每送一次加 1（範圍見下方「綁定」）。伺服器處理後，**單播**回執給送出的人：
 
 ```text
 ACTION_RESULT {req, action, accepted, reason, attempt_id}
@@ -969,6 +974,22 @@ ACTION_RESULT {req, action, accepted, reason, attempt_id}
 - **投票、棄票、猜詞**：UI 送出後顯示「送出中」，收到同一個 `req` 的回執：`accepted=true` 才鎖定 VOTED／ABSTAINED；`false` 就回到 OPEN，並顯示 `reason`。
 - **不回執的情況**：訊息格式錯到讀不出 `req`、或方向錯，伺服器只記 log。
 - core 內部對應：GameServer 的 `Rejected` 加上 `req` 欄位；接受的操作另外產生 `Unicast(ACTION_RESULT)`。
+
+**綁定範圍**：`req` 屬於「這位玩家 × 這個房間的這次連線」。
+- 伺服器用**可信的連線身分**（`MessageReceived.sender`，不是封包裡自稱的 ID）記錄每位玩家最後處理的 `last_req`。
+- PlayerEngine 只接受**目前 `server_id`** 送來的回執，而且 `req` 不能大於自己送過的最大值；其他的丟掉。
+- 換房間或重開程式就是新的工作階段，`req` 從 1 重新開始（遊戲中不能重連，所以不會跨工作階段續用）。
+
+**不重複套用**：
+- 伺服器只套用 `req > last_req` 的操作，套用後更新 `last_req`。
+- `req == last_req`（網路重送）：**不再套用**，回傳上一次同一張回執。
+- `req < last_req`（過期）：不套用，也不回執，只記 log。
+
+**協定版本：本期採「同版本才能組房」**。
+- `JOIN_ROOM` 帶 `protocol_version`（整數），`ROOM_STATE` 帶房主的 `protocol_version`。
+- 版本不同、或 `JOIN_ROOM` 沒帶版本 → 伺服器拒絕加入（`RejectReason.VERSION_MISMATCH`），**不做新舊相容**。UI 顯示「版本不同，請更新程式」。
+- 原因：#24 的收包端會丟掉帶額外欄位的封包，新舊混用時行為不可預期；期末專案大家用同一版程式即可。
+- **協定遷移一次驗收**：7.1 的 `ROUND_RESULT` 新欄位、7.3 的 `req`／`ACTION_RESULT`／`protocol_version`，由 A／B／Streaming／UI 在**同一次**協定 PR 一起改、一起測，不分批上線。
 
 ---
 
