@@ -46,11 +46,14 @@ manager.send_vote([host_id], "peer_003")
 
 ## API
 
-### `StreamManager(pool: ConnectionPool)`
+### `StreamManager(pool: ConnectionPool, *, local_peer_id: PlayerId | None = None)`
 
 | 參數 | 型別 | 說明 |
 | :--- | :--- | :--- |
 | `pool` | `ConnectionPool` | p2p 提供的連線池，見下方「與其他模組的約定」 |
+| `local_peer_id` | `PlayerId \| None` | 選填。設為 `pool.peer_id` 即啟用本機收發。省略時只使用 P2P。 |
+
+本機單播與廣播會在當前 asyncio 迴圈下一次排程時進入同一個收包入口。組裝端啟用後，每個訊息僅交給 StreamManager 一次，避免 runtime 重複轉交。混合本機與遠端目標時，遠端送出失敗會先拋出 P2P 例外，本機不會排程。
 
 **執行緒**：所有方法都不是 async，也不會阻塞；只能在 asyncio 背景執行緒呼叫（[ADR 0004](../../../docs/decisions/0004-threading-model.md)）。handler 也在這條執行緒被呼叫，**不可在 handler 裡做耗時或阻塞的事**。
 
@@ -75,31 +78,36 @@ manager.send_vote([host_id], "peer_003")
 
 所有單播方法的 `target_peers` 都必須是**明確、非空**的 peer id 清單，不存在「空清單 = 全部」。
 
-- 例外 / 錯誤：`ValueError`：`target_peers` 為空，或 `payload` 過大；`TypeError`：`target_peers` 是字串（避免把 `"host"` 當成 4 個 peer），或 payload 無法轉成 JSON。
+- 例外 / 錯誤：`ValueError`：`target_peers` 為空，或 `payload` 過大；`TypeError`：`target_peers` 是字串（避免把 `"host"` 當成 4 個 peer），或 payload 無法轉成 JSON。遠端對象離線時會傳回 P2P 的 `PeerNotConnectedError`。
 
 | 方法 | 方向 | 說明 |
 | :--- | :--- | :--- |
+| `send_join_room(target_peers, nickname)` | 玩家 → 房主 | 單一收件者；Core 負責加入與暱稱規則 |
+| `send_update_config(target_peers, settings)` | 開房者 → 房主程式 | 單一收件者；傳入有變更的公開設定 |
+| `send_start_game(target_peers)` | 開房者 → 房主程式 | 單一收件者；Core 決定是否可開始 |
 | `send_draw_stroke(target_peers, stroke_data: dict)` | 畫圖者 → 指定對象 | 畫筆資料；畫圖階段不公開，所以不能廣播 |
 | `send_spy_selection(target_peers, index: int)` | 間諜 → 房主 | 盲選第 `index` 張參考圖（不帶作者） |
 | `send_canvas_snapshot(target_peers, image: str, author=None, index=None, marked=None)` | 畫圖者 → 房主；房主 → 玩家 | `image` 為 base64 PNG（暫定）；後三個欄位只在公開階段由房主填 |
-| `send_deal_word(target_peers, text: str)` | 房主 → 單一玩家 | 一般玩家的 `text` 是答案，間諜是提示。**只能一個對象**，否則 `ValueError` |
+| `send_deal_word(target_peers, text: str, *, role=None)` | 房主 → 單一玩家 | 可加上本人的 `role`（`civilian`／`spy`）。一般玩家的 `text` 是答案，間諜是提示。**只能一個對象**，否則 `ValueError` |
 | `send_spy_reference(target_peers, image: str)` | 房主 → 間諜 | 參考圖，不含作者。**只能一個對象**，否則 `ValueError` |
 | `send_vote(target_peers, target: PlayerId)` | 玩家 → 房主 | 投票 |
 | `send_spy_guess(target_peers, guess: str)` | 間諜 → 房主 | 猜答案 |
 
 #### 送出：廣播
 
-只有這兩種封包允許廣播；其餘封包（包含答案、提示、畫作）在程式裡就無法廣播（[ADR 0005](../../../docs/decisions/0005-secret-information.md)）。
+可廣播的封包與參數如下（[ADR 0005](../../../docs/decisions/0005-secret-information.md)）。
 
 | 方法 | 說明 |
 | :--- | :--- |
+| `broadcast_room_state(owner, accepting, players, settings)` | 公告房主與公開名單；Core 必須比對 handler 的 peer_id 與所加入房間的 server_id |
+| `broadcast_round_progress(*, phase, match_id, attempt_id, round_no, total_rounds, seconds_left)` | 完整階段同步，供 Core #22／#23；錯誤欄位送出前拋出 ValueError |
 | `broadcast_round_state(state: Phase \| str)` | 房主 → 所有人：同步回合階段。`state` 不是合法的 `Phase` 時丟 `ValueError` |
 | `broadcast_round_result(spy, answer, scores, *, outcome=None, hint=None, spy_guess=None, guess_correct=None, drawings=None, violations=None, removed_players=None)` | 房主 → 所有人：在回合結算時公布結果 |
 
 Core 傳入 `outcome`（`escaped`、`caught`、`tie`、`void`）。一般結算還需傳入 `hint` 和 `drawings`，猜題欄位可為 `None`。作廢時傳入 `spy=None`、`answer=None` 及分數、違規和出局資訊。未提供 `violations` 或 `removed_players` 時會送空陣列。既有的三參數呼叫仍會送出原格式。欄位形狀與限制請見 [通訊協定](../../../docs/protocol.md)。
 
 ### `PacketType`
-封包類型（`IntEnum`，log 與除錯時看得到名稱）（`DRAW_STROKE`、`SPY_SELECT_REF`、`ROUND_STATE_SYNC`、`CANVAS_SNAPSHOT`、`DEAL_WORD`、`SPY_REFERENCE`、`VOTE`、`SPY_GUESS`、`ROUND_RESULT`），給 `register_handler` 使用。數值與 payload 欄位見 `docs/protocol.md`。
+封包類型（`IntEnum`，log 與除錯時看得到名稱），給 `register_handler` 使用。數值與 payload 欄位見 `docs/protocol.md`。
 
 ### `StreamPacket` / `StreamPacketDecoder`
 底層編解碼，一般情況下**不需要直接使用**，用 `StreamManager` 即可。
@@ -129,5 +137,4 @@ class ConnectionPool(Protocol):
 ## 尚未完成
 - [ ] `DRAW_STROKE` 在畫圖階段要不要使用（Canvas / Core 決定）。
 - [ ] `CANVAS_SNAPSHOT` 的圖片格式與大小待 Canvas 確認（目前暫定 base64 PNG）。
-- [ ] 房主自己也是玩家：`send_*` 不能送給自己，`broadcast_*` 也不會送給自己（p2p 連線清單不含自己），需要本機直送機制，在 issue #7 討論。
-- [ ] `DEAL_WORD` 沒有帶角色欄位，UI 如何得知自己是間諜待 Core 決定。
+- [ ] Core／啟動層確認房主本機收發由哪一層接線，P2P／UI 確認房間發現方式。
