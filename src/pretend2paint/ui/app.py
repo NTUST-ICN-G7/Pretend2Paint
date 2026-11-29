@@ -21,6 +21,7 @@ from pretend2paint.ui.app_logic import (
     EventAdapter,
     Screen,
     drawing_to_canvas,
+    room_code,
     room_lines,
     waiting_text,
 )
@@ -174,7 +175,7 @@ class App:
         _LobbyScreen(
             self._lobby_page,
             self._adapter,  # type: ignore[arg-type]
-            room_id=room.room_id[:8],
+            room_id=room_code(room.room_id),
             players=[_LobbyPlayer(p.nickname, p.id == self.state.host_id) for p in view.players],
             is_current_player_host=view.is_owner,
         ).pack(fill="both", expand=True)

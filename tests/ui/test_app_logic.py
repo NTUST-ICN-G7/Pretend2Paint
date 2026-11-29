@@ -21,6 +21,8 @@ from pretend2paint.ui.app_logic import (
     command_from_event,
     drawing_from_canvas,
     drawing_to_canvas,
+    room_code,
+    room_lines,
     screen_for,
 )
 
@@ -101,6 +103,29 @@ def test_unknown_event_is_ignored() -> None:
 def test_join_target(typed, expected) -> None:
     event = {"event": "JOIN_ROOM", "payload": {"player_name": "A", "room_id": typed}}
     assert command_from_event(event, ROOMS) == expected
+
+
+def test_room_code_is_four_digits_and_joins() -> None:
+    codes = [room_code(f"peer-{n}") for n in range(3000)]
+    assert all(len(code) == 4 and code.isdigit() for code in codes)
+    assert len(set(codes)) > 2000  # 分散，不會大家都一樣
+    for room in ROOMS:
+        code = room_code(room.room_id)
+        assert any(code in line for line in room_lines(ROOMS))
+        event = {"event": "JOIN_ROOM", "payload": {"player_name": "A", "room_id": f" {code} "}}
+        assert command_from_event(event, ROOMS) == EnterRoom("A", room_id=room.room_id)
+
+
+def test_room_code_is_stable() -> None:
+    # 換算方式改了，不同版本的玩家會看到不同房號。
+    assert room_code("abcd1234") == "6936"
+
+
+def test_same_code_twice_does_not_pick_one() -> None:
+    clash = (ROOMS[0], dataclasses.replace(ROOMS[0], name="另一間"))
+    code = room_code(ROOMS[0].room_id)
+    event = {"event": "JOIN_ROOM", "payload": {"player_name": "A", "room_id": code}}
+    assert command_from_event(event, clash) == EnterRoom("A", room_id=code)
 
 
 def test_create_and_start_go_through_adapter() -> None:

@@ -3,6 +3,7 @@
 queue 契約見 ``common/app.py``；遊戲中的畫面一律依 Core 的 ``PlayerView``，這裡不判斷規則。
 """
 
+import hashlib
 import ipaddress
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -118,22 +119,31 @@ class AppState:
         return None if self.room is None else self.room.room_id
 
 
+def room_code(room_id: PlayerId) -> str:
+    """給人看的 4 位數房號，由房間 ID 換算，每台電腦算出來都一樣。"""
+    digest = hashlib.sha256(room_id.encode()).digest()
+    return f"{int.from_bytes(digest[:8]) % 10_000:04d}"
+
+
 def room_lines(rooms: Sequence[RoomListing]) -> tuple[str, ...]:
     """首頁的房間清單。"""
     return tuple(
-        f"{r.name}（{r.players} 人，{'可加入' if r.open else '遊戲中'}）　ID：{r.room_id[:8]}"
+        f"房號 {room_code(r.room_id)}　{r.name}"
+        f"（{r.players} 人，{'可加入' if r.open else '遊戲中'}）"
         for r in rooms
     )
 
 
 def enter_room(nickname: str, target: str, rooms: Sequence[RoomListing]) -> EnterRoom:
-    """把玩家輸入的房間名稱、ID 開頭或 IP 轉成 ``EnterRoom``。"""
+    """把玩家輸入的房號、房間名稱、ID 開頭或 IP 轉成 ``EnterRoom``。"""
     target = target.strip()
     if _is_address(target):
         return EnterRoom(nickname, address=target)
-    matches = [r for r in rooms if r.name == target] or [
-        r for r in rooms if r.room_id.startswith(target)
-    ]
+    matches = (
+        [r for r in rooms if room_code(r.room_id) == target]
+        or [r for r in rooms if r.name == target]
+        or [r for r in rooms if r.room_id.startswith(target)]
+    )
     room_id = matches[0].room_id if len(matches) == 1 else target
     return EnterRoom(nickname, room_id=room_id)
 
