@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from dataclasses import FrozenInstanceError
 
@@ -190,3 +191,15 @@ def test_view_snapshots_do_not_follow_source() -> None:
 def test_next_round_is_player_to_server() -> None:
     assert MessageType.NEXT_ROUND.direction is Direction.TO_SERVER
     assert NextRound() == NextRound()
+
+
+def test_view_settings_are_frozen_all_the_way_down() -> None:
+    """UI 改不到巢狀設定，也不會影響其他人持有的同一份 view（#16 B 的審查）。"""
+    view = PlayerView(settings={"rounds": 5, "phase_seconds": {"drawing": 30.0}, "order": [1, 2]})
+    with pytest.raises(TypeError):
+        view.settings["phase_seconds"]["drawing"] = 99  # type: ignore[index]
+    assert view.settings["order"] == (1, 2)
+    updated = dataclasses.replace(view, phase=Phase.DEAL)
+    assert updated.phase is Phase.DEAL
+    assert updated.settings["phase_seconds"]["drawing"] == 30.0
+    assert view.phase is Phase.LOBBY
