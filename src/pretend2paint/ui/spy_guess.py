@@ -27,6 +27,23 @@ class SpyGuessModel:
     """倒數秒數（無條件捨去）；Core 沒給時為 None。"""
 
 
+@dataclass(slots=True)
+class GuessState:
+    """UI 這邊記住「這一局送出了沒」。"""
+
+    attempt_id: int | None = None
+    submitted: bool = False
+
+    def sync(self, view: Any) -> bool:
+        """換局（``attempt_id`` 改變）就重設；回傳是否換局。"""
+        attempt_id = getattr(view, "attempt_id", None)
+        if attempt_id == self.attempt_id:
+            return False
+        self.attempt_id = attempt_id
+        self.submitted = False
+        return True
+
+
 def spy_guess_model(view: Any, *, submitted: bool = False) -> SpyGuessModel:
     """把 ``PlayerView`` 轉成 Spy Guess 畫面的內容。
 
@@ -50,7 +67,7 @@ def spy_guess_model(view: Any, *, submitted: bool = False) -> SpyGuessModel:
     return SpyGuessModel(
         can_guess=True,
         hint=hint,
-        message="你的畫作在最高票中！猜猜看一般玩家的答案是什麼？（只有一次機會）",
+        message="輪到你猜答案！猜猜看一般玩家的答案是什麼？（只有一次機會）",
         seconds_left=seconds_left,
     )
 

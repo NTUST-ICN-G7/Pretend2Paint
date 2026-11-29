@@ -3,6 +3,7 @@ from types import SimpleNamespace as NS
 from pretend2paint.ui.spy_guess import (
     SUBMITTED_MESSAGE,
     WAITING_MESSAGE,
+    GuessState,
     normalize_guess,
     spy_guess_model,
 )
@@ -44,3 +45,14 @@ def test_normalize_guess() -> None:
     assert normalize_guess("  西瓜 ") == "西瓜"
     assert normalize_guess("   ") is None
     assert normalize_guess("") is None
+
+
+def test_submitted_resets_on_new_attempt_only() -> None:
+    state = GuessState()
+    assert state.sync(NS(attempt_id=1))
+    state.submitted = True
+    assert not state.sync(NS(attempt_id=1))
+    assert state.submitted
+    # 作廢補局的 round_no 不變，但 attempt_id 一定是新的。
+    assert state.sync(NS(attempt_id=2))
+    assert not state.submitted

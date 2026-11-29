@@ -17,8 +17,8 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
-from pretend2paint.ui.round_result import format_delta, round_result_model
-from pretend2paint.ui.spy_guess import normalize_guess, spy_guess_model
+from pretend2paint.ui.round_result import format_delta, format_total, round_result_model
+from pretend2paint.ui.spy_guess import GuessState, normalize_guess, spy_guess_model
 
 PAD = 12
 TITLE_FONT = ("TkDefaultFont", 20, "bold")
@@ -35,7 +35,7 @@ class SpyGuessScreen(tk.Frame):
     def __init__(self, master: tk.Misc, on_guess: Callable[[str], None]) -> None:
         super().__init__(master, padx=PAD, pady=PAD)
         self._on_guess = on_guess
-        self._submitted = False
+        self._state = GuessState()
         self._view: Any = None
 
         self._message = tk.Label(self, font=HEADING_FONT, wraplength=480, justify="center")
@@ -53,7 +53,9 @@ class SpyGuessScreen(tk.Frame):
     def show(self, view: Any) -> None:
         """依照新的 ``PlayerView`` 重畫。"""
         self._view = view
-        model = spy_guess_model(view, submitted=self._submitted)
+        if self._state.sync(view):
+            self._entry_var.set("")
+        model = spy_guess_model(view, submitted=self._state.submitted)
         self._message.config(text=model.message)
         self._hint.config(text=f"你的提示：{model.hint}" if model.hint else "")
         self._timer.config(
@@ -69,26 +71,21 @@ class SpyGuessScreen(tk.Frame):
             self._button.pack(pady=4)
         self._refresh_button()
 
-    def reset(self) -> None:
-        """新回合開始時呼叫，清掉上一回合的輸入與送出狀態。"""
-        self._submitted = False
-        self._entry_var.set("")
-
     def _refresh_button(self) -> None:
         can_guess = (
             self._view is not None
-            and spy_guess_model(self._view, submitted=self._submitted).can_guess
+            and spy_guess_model(self._view, submitted=self._state.submitted).can_guess
         )
         has_text = normalize_guess(self._entry_var.get()) is not None
         self._button.config(state="normal" if can_guess and has_text else "disabled")
 
     def _submit(self) -> None:
         guess = normalize_guess(self._entry_var.get())
-        if guess is None or self._submitted or self._view is None:
+        if guess is None or self._state.submitted or self._view is None:
             return
         if not spy_guess_model(self._view).can_guess:
             return
-        self._submitted = True
+        self._state.submitted = True
         self._on_guess(guess)
         self.show(self._view)
 
@@ -97,11 +94,18 @@ class RoundResultScreen(tk.Frame):
     """Round Result 畫面（含作廢局與遊戲結束的排名）。
 
     :param on_leave: 玩家按「離開房間」時呼叫。
+    :param on_next_round: 開房者按「下一局」時呼叫，由 UI 主程式轉成 Core 的 ``NextRound()``。
     """
 
-    def __init__(self, master: tk.Misc, on_leave: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        master: tk.Misc,
+        on_leave: Callable[[], None],
+        on_next_round: Callable[[], None],
+    ) -> None:
         super().__init__(master, padx=PAD, pady=PAD)
         self._on_leave = on_leave
+        self._on_next_round = on_next_round
         self._body = tk.Frame(self)
         self._body.pack(fill="both", expand=True)
         tk.Button(self, text="離開房間", command=self._on_leave).pack(pady=(PAD, 0))
@@ -141,7 +145,7 @@ class RoundResultScreen(tk.Frame):
                     (
                         s.name + ("（已移出）" if s.removed else ""),
                         format_delta(s.delta),
-                        str(s.total),
+                        format_total(s.total),
                     )
                     for s in model.scores
                 ],
@@ -151,14 +155,17 @@ class RoundResultScreen(tk.Frame):
             tk.Label(body, text=f"{name} 已被移出本場遊戲", fg="red").pack()
 
         if model.is_game_over:
-            self._table(
-                body,
-                "最終排名",
-                ("名次", "玩家", "分數"),
-                [(str(rank), name, str(score)) for rank, name, score in model.ranking],
-            )
+            if model.ranking:
+                self._table(
+                    body,
+                    model.ranking_title,
+                    ("名次", "玩家", "分數"),
+                    [(str(rank), name, str(score)) for rank, name, score in model.ranking],
+                )
+        elif model.can_next_round:
+            tk.Button(body, text="下一局", command=self._on_next_round).pack(pady=(PAD, 0))
         else:
-            tk.Label(body, text="即將進入下一回合……").pack(pady=(PAD, 0))
+            tk.Label(body, text="等待房主開始下一局……").pack(pady=(PAD, 0))
 
     @staticmethod
     def _table(
@@ -235,6 +242,7 @@ def _demo() -> None:
             ),
         ),
         last_round=NS(status="scored", total_delta={"p1": 8, "p3": -3}, removed=()),
+        can_next_round=True,
         game_over=None,
         ranking=(),
     )
@@ -244,7 +252,11 @@ def _demo() -> None:
     guess = SpyGuessScreen(root, on_guess=lambda text: print("GuessWord:", text))
     guess.pack(side="left", fill="y")
     tk.Frame(root, width=2, bg="gray").pack(side="left", fill="y")
-    result = RoundResultScreen(root, on_leave=lambda: print("LeaveRoom"))
+    result = RoundResultScreen(
+        root,
+        on_leave=lambda: print("LeaveRoom"),
+        on_next_round=lambda: print("NextRound"),
+    )
     result.pack(side="left", fill="both", expand=True)
     guess.show(guess_view)
     result.show(result_view)

@@ -5,7 +5,8 @@ tkinter 畫面在 ``tk_screens.py``。
 
 讀取的欄位（Core PR #16，``core/flow/views.py``，尚未合併）：
 ``reveal``（RevealInfo）、``last_round``（RoundSummary）、``players``、
-``round_no``、``total_rounds``、``ranking``、``game_over``。
+``round_no``、``total_rounds``、``ranking``、``game_over``、``departed``、
+``snapshot_round``、``can_next_round``（Core PR #23）。
 
 UI 不判斷勝負、不計分：標題用 Core 給的結果，分數用 Core 算好的數字。
 """
@@ -31,6 +32,12 @@ _VOID_TITLES = {
 }
 
 
+_INTERRUPTED_TITLES = {
+    "host_left": "房主斷線，遊戲中斷",
+    "not_enough_players": "人數不足，遊戲提前結束",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class DrawingRow:
     """畫作表的一列。"""
@@ -48,7 +55,8 @@ class ScoreRow:
 
     name: str
     delta: int
-    total: int
+    total: int | None
+    """None＝Core 沒有提供，不可當成 0。"""
     removed: bool
 
 
@@ -68,17 +76,27 @@ class RoundResultModel:
     drawings: tuple[DrawingRow, ...]
     scores: tuple[ScoreRow, ...]
     removed_names: tuple[str, ...]
+    can_next_round: bool
+    """Core 說這位玩家可以按「下一局」（只有開房者）。"""
     is_game_over: bool
+    ranking_title: str
     ranking: tuple[tuple[int, str, int], ...]
     """(名次, 名字, 分數)，只在遊戲結束時有內容。"""
 
 
 def _nicknames(view: Any) -> dict[str, str]:
-    return {p.id: p.nickname for p in getattr(view, "players", ())}
+    """玩家 ID → 暱稱。已離開的人不在 players，改從公開的畫作補上。"""
+    items = getattr(getattr(view, "reveal", None), "items", ())
+    names = {i.author: i.nickname for i in items if hasattr(i, "author")}
+    names.update((p.id, p.nickname) for p in getattr(view, "players", ()))
+    return names
 
 
 def _totals(view: Any) -> dict[str, int]:
-    return {p.id: p.score for p in getattr(view, "players", ())}
+    """玩家 ID → 總分，只放 Core 有給的；已離開的人以 departed 為準。"""
+    totals = {p.id: p.score for p in getattr(view, "players", ())}
+    totals.update((pid, score) for pid, score, _reason in getattr(view, "departed", ()))
+    return totals
 
 
 def _heading(view: Any) -> str:
@@ -130,19 +148,31 @@ def _score_rows(view: Any, names: Mapping[str, str]) -> tuple[ScoreRow, ...]:
     deltas: Mapping[str, int] = summary.total_delta
     removed = set(getattr(summary, "removed", ()))
     totals = _totals(view)
-    player_ids = list(names) or list(deltas)
-    for pid in [*deltas, *removed]:
-        if pid not in player_ids:
-            player_ids.append(pid)
+    roster = [p.id for p in getattr(view, "players", ())]
+    player_ids = list(dict.fromkeys([*roster, *deltas, *getattr(summary, "removed", ())]))
     return tuple(
         ScoreRow(
             name=names.get(pid, pid),
             delta=deltas.get(pid, 0),
-            total=totals.get(pid, 0),
+            total=totals.get(pid),
             removed=pid in removed,
         )
         for pid in player_ids
     )
+
+
+def _ranking(view: Any, names: Mapping[str, str]) -> tuple[str, tuple[tuple[int, str, int], ...]]:
+    """遊戲結束時的排名標題與內容；只有正常完賽才叫「最終排名」。"""
+    reason = getattr(view, "game_over", None)
+    snapshot = getattr(view, "snapshot_round", None)
+    if reason is None or (reason == "host_left" and snapshot is None):
+        return "", ()
+    rows = tuple(
+        (rank, names.get(pid, pid), score) for pid, score, rank in getattr(view, "ranking", ())
+    )
+    if reason == "finished":
+        return "最終排名", rows
+    return ("目前分數" if snapshot is None else f"分數截至第 {snapshot} 回合"), rows
 
 
 def round_result_model(view: Any) -> RoundResultModel:
@@ -160,16 +190,18 @@ def round_result_model(view: Any) -> RoundResultModel:
     spy_name = None if spy_id is None else names.get(spy_id, spy_id)
 
     removed_ids = tuple(getattr(summary, "removed", ()))
-    ranking = ()
     game_over = getattr(view, "game_over", None)
-    if game_over is not None:
-        ranking = tuple(
-            (rank, names.get(pid, pid), score) for pid, score, rank in getattr(view, "ranking", ())
-        )
+    ranking_title, ranking = _ranking(view, names)
+
+    title = _title(status, outcome, guess_correct)
+    if game_over == "host_left" and getattr(view, "snapshot_round", None) is None:
+        title = "遊戲中斷，尚無分數"
+    elif game_over in _INTERRUPTED_TITLES:
+        title = _INTERRUPTED_TITLES[game_over]
 
     return RoundResultModel(
         heading=_heading(view),
-        title=_title(status, outcome, guess_correct),
+        title=title,
         is_void=is_void,
         spy_name=spy_name,
         # 作廢時不公開答案與提示（依 Streaming PR #17 的 ROUND_RESULT 規則）。
@@ -178,9 +210,12 @@ def round_result_model(view: Any) -> RoundResultModel:
         spy_guess=None if is_void else getattr(reveal, "spy_guess", None),
         guess_correct=None if is_void else guess_correct,
         drawings=() if is_void else _drawing_rows(reveal),
-        scores=_score_rows(view, names),
+        # 房主斷線時 last_round 可能是更早一局的，不當成這回合的結果。
+        scores=() if game_over == "host_left" else _score_rows(view, names),
         removed_names=tuple(names.get(pid, pid) for pid in removed_ids),
+        can_next_round=bool(getattr(view, "can_next_round", False)) and game_over is None,
         is_game_over=game_over is not None,
+        ranking_title=ranking_title,
         ranking=ranking,
     )
 
@@ -188,3 +223,8 @@ def round_result_model(view: Any) -> RoundResultModel:
 def format_delta(delta: int) -> str:
     """分數變化加上正負號，例如 ``+8``、``-3``、``+0``。"""
     return f"{delta:+d}"
+
+
+def format_total(total: int | None) -> str:
+    """總分；Core 沒提供時顯示「未知」。"""
+    return "未知" if total is None else str(total)

@@ -1,6 +1,6 @@
 from types import SimpleNamespace as NS
 
-from pretend2paint.ui.round_result import format_delta, round_result_model
+from pretend2paint.ui.round_result import format_delta, format_total, round_result_model
 
 PLAYERS = (
     NS(id="p1", nickname="Alice", score=8),
@@ -109,13 +109,80 @@ def test_removed_player_is_listed() -> None:
     assert {s.name: s.removed for s in model.scores}["Bob"] is True
 
 
-def test_game_over_shows_ranking() -> None:
+def _without_bob(**overrides):
+    """Bob 被移出後不在 roster 裡的 view。"""
     view = _view()
-    view.game_over = "completed"
-    view.ranking = (("p1", 20, 1), ("p3", 5, 2))
-    model = round_result_model(view)
+    view.players = tuple(p for p in PLAYERS if p.id != "p2")
+    view.last_round = NS(status="scored", total_delta={"p2": -15}, removed=("p2",))
+    for name, value in overrides.items():
+        setattr(view, name, value)
+    return view
+
+
+def _removed_row(view):
+    return next(s for s in round_result_model(view).scores if s.removed)
+
+
+def test_removed_player_not_in_roster_uses_departed_score() -> None:
+    row = _removed_row(_without_bob(departed=(("p2", -30, "removed"),)))
+    assert (row.delta, row.total) == (-15, -30)
+
+
+def test_removed_player_with_unknown_score_is_not_zero() -> None:
+    row = _removed_row(_without_bob(departed=()))
+    assert row.total is None
+    assert format_total(row.total) == "未知"
+
+
+def test_departed_player_keeps_nickname_from_reveal() -> None:
+    view = _without_bob()
+    view.reveal.items = tuple(
+        NS(**vars(i), author=f"p{n}") for n, i in enumerate(view.reveal.items, start=1)
+    )
+    assert _removed_row(view).name == "Bob"
+    assert round_result_model(view).removed_names == ("Bob",)
+
+
+def _game_over(reason, *, snapshot_round=None, ranking=(("p1", 20, 1), ("p3", 5, 2))):
+    view = _view()
+    view.game_over = reason
+    view.snapshot_round = snapshot_round
+    view.ranking = ranking
+    return round_result_model(view)
+
+
+def test_finished_game_shows_final_ranking() -> None:
+    model = _game_over("finished", snapshot_round=5)
     assert model.is_game_over
+    assert model.ranking_title == "最終排名"
     assert model.ranking == ((1, "Alice", 20), (2, "Charlie", 5))
+
+
+def test_host_left_shows_snapshot_round_not_final_ranking() -> None:
+    model = _game_over("host_left", snapshot_round=2)
+    assert model.title == "房主斷線，遊戲中斷"
+    assert model.ranking_title == "分數截至第 2 回合"
+    assert model.ranking
+    assert model.scores == ()  # 上一局的加減分不是目前這局的結果
+
+
+def test_host_left_without_scores() -> None:
+    model = _game_over("host_left", ranking=())
+    assert model.title == "遊戲中斷，尚無分數"
+    assert model.ranking == ()
+
+
+def test_not_enough_players_is_not_a_finished_game() -> None:
+    model = _game_over("not_enough_players", snapshot_round=3)
+    assert model.title == "人數不足，遊戲提前結束"
+    assert model.ranking_title == "分數截至第 3 回合"
+
+
+def test_next_round_follows_core_flag() -> None:
+    view = _view()
+    assert not round_result_model(view).can_next_round
+    view.can_next_round = True
+    assert round_result_model(view).can_next_round
 
 
 def test_format_delta() -> None:
