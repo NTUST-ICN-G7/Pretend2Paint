@@ -3,7 +3,6 @@
 PlayerView 只包含這位玩家有權看到的東西；UI 只依它顯示，不自己判斷規則。
 """
 
-import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -148,5 +147,17 @@ class PlayerView:
 
     def __post_init__(self) -> None:
         if self.settings is not None:
-            frozen = MappingProxyType(copy.deepcopy(dict(self.settings)))
-            object.__setattr__(self, "settings", frozen)
+            object.__setattr__(self, "settings", _freeze_view_settings(self.settings))
+
+
+def _freeze_view_settings(value: Any) -> Any:
+    """把 UI 看的設定整個凍結：每一層 dict 都變唯讀，list 變 tuple。
+
+    只凍結最外層的話，UI 改 settings["phase_seconds"]["drawing"] 會改到
+    背景執行緒持有的同一份資料（PR #16 B 的審查意見）。
+    """
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_view_settings(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return tuple(_freeze_view_settings(item) for item in value)
+    return value
