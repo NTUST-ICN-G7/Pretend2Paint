@@ -1,7 +1,8 @@
 # Core 共用設計文件 v6（A＋B）demo 版
 
-> **v6 變更（組內決議，專注能玩、能 demo）**：**拿掉審查與檢舉、違規處罰、記點出局、參考圖作廢（VOID_REFERENCE）**。
-> 刪除：第 1 節第 8～11 條、4.5 審查 API、`ModerationLedger`／`ReviewPlan`／`review_round`、`REVIEW_ITEM`／`REVIEW_FLAG` 封包、`FlagDrawing`、`TimerKind.REVIEW_ITEM`、`PlayerView` 的審查欄位、`ROUND_RESULT` 的 `violations`／`flagged`。
+> **v6 變更（組內決議，專注能玩、能 demo）**：**暫緩審查與檢舉、違規處罰、記點出局、參考圖作廢（VOID_REFERENCE）**：12/2 Demo 與期末交付**預設不啟用**；試玩後若寫字反覆影響結果，再由團隊決定是否恢復（B 的 #29 完整模型與測試保留）。
+> 不接線（程式與封包可保留，不呼叫、不送出）：第 1 節第 8～11 條、4.5 審查 API、`ModerationLedger`／`ReviewPlan`／`review_round`、`REVIEW_ITEM`／`REVIEW_FLAG`、`FlagDrawing`、`TimerKind.REVIEW_ITEM`、`PlayerView` 的審查欄位。
+> **協定不變**：`ROUND_RESULT` 照 main（#39）送齊所有欄位，`violations` 恆為 `[]`、`drawings[].flagged` 恆為 `false`、作廢的 `void_reason` 恆為 `"disconnect"`（第 7.1 節）。公開前畫作的收件規則見第 2.4 節。
 > 階段改為：`DEAL → DRAWING → SPY_ACTION → VOTING → SPY_GUESS → REVEAL → ROUND_END`。防寫字作弊改為口頭規則（game-rules 第 0 節、第 8 節）。
 
 > v5.4.1 變更（#14 B 的審查）：第 1 節第 17 條改指向 7.1 的作廢欄位；7.1 補「受處分玩家」的公開範圍；7.3 補協定版本（同版本才能組房）、回執綁定範圍、同一 `req` 不重複套用。
@@ -133,6 +134,25 @@ DRAWING、SPY_ACTION 另加 `submit_grace_seconds = 2`。
 1. **提交前，只能單播給本人**：答案、提示、角色。作者對應、別人的角色、選票只存在伺服器。
 2. **提交前的畫作例外（限定接收者、不含作者、不可廣播）**：`SPY_REFERENCE`→間諜；`GALLERY`→逐一單播給一般玩家；`SPY_GALLERY`→間諜。
 3. **提交後的公開例外**：結算提交完成後才可廣播 `ROUND_RESULT`（正常結算含答案、提示、間諜、作者、得票數；作廢只含分數，見 7.1）。
+
+### 2.4 公開前畫作的收件規則（Runtime 驗收用）　LEADER APPROVAL REQUIRED
+
+ADR 0005 原文只允許「給間諜的一張參考圖」在 REVEAL 前送出。v6 在投票和猜詞階段多了兩種**角色限定的匿名畫廊**（ADR 0008 部分取代 0005），**需組長明確核准**。Streaming 能單播不代表揭露已核准，所以每一項都要在 runtime 驗收時檢查：
+
+| 封包 | 什麼時候送 | 送給誰（剛好這些人，一人一包） | 可以有的欄位 | **絕對不能有** |
+| :--- | :--- | :--- | :--- | :--- |
+| `SPY_REFERENCE` | 進入 SPY_ACTION 時，一次 | 本局間諜 1 人 | `match_id`、`attempt_id`、`drawing` | 作者、label、任何角色資訊 |
+| `GALLERY` | 進入 VOTING 時，一次 | 本局每位**一般玩家** | `match_id`、`attempt_id`、`items[{label, drawing}]`、`safe_label`、`options` | 作者、角色、票數、間諜是哪張 |
+| `SPY_GALLERY` | 進入 SPY_GUESS 時，一次（只有需要猜詞才送） | 本局間諜 1 人 | `match_id`、`attempt_id`、`items[{label, drawing}]` | 作者、票數、答案 |
+| `CANVAS_SNAPSHOT` | 玩家交畫時 | **只送伺服器** | `match_id`、`attempt_id`、`drawing` | — |
+
+驗收要測的事（假網路＋真 runtime 各一次）：
+
+1. **收件人剛好正確**：間諜收不到 `GALLERY`；一般玩家收不到 `SPY_REFERENCE`、`SPY_GALLERY`；離開的人收不到任何一包。
+2. **都不是廣播**：上面 4 種封包從不出現在 `Broadcast`（core 的白名單已擋，#16）。
+3. **沒有禁止欄位**：每包 payload 的 key 只能是「可以有的欄位」，多一個就失敗（Streaming 的匿名封包也會丟棄多餘欄位）。
+4. **防重播**：舊 `match_id`／`attempt_id` 的畫廊、或 REVEAL 之後才到的畫廊，玩家端一律丟掉。
+5. **REVEAL 前沒有作者**：在 `ROUND_RESULT` 之前，任何玩家收到的任何封包裡都找不到「label ↔ 作者」的對應。
 
 ---
 
@@ -754,11 +774,11 @@ class VoteState(StrEnum):
 | `GAME_OVER` | S → P | 廣播 | `{reason, ranking}` |
 | `ACTION_RESULT` | S → P | **單播**給送出的人 | `{req, action, accepted, reason, attempt_id}`（見 7.3）【v5.4 提案】 |
 
-不再需要：`SPY_SELECT_REF`、`DRAW_STROKE`、`REVIEW_ITEM`、`REVIEW_FLAG`（v6）。
+不再需要：`SPY_SELECT_REF`、`DRAW_STROKE`。`REVIEW_ITEM`、`REVIEW_FLAG` 留在 `protocol.md`（#39），v6 **不接線、不送出**。
 
 ### 7.1 結算公開的欄位　LEADER APPROVAL REQUIRED
 
-**現況（main）**：Streaming #17 已合併，`docs/protocol.md` 用**一個** `ROUND_RESULT` 同時帶公開資料和分數；作廢時只送 `outcome`、`scores`、`violations`、`removed_players`，不公開答案與間諜（ADR 0005 仍有效）。
+**現況（main）**：Streaming #39 已把 v5.4 的欄位全部做進 `docs/protocol.md` 並合併；送收兩端會檢查型別，**缺欄位或型別不對會被丟棄**。所以 v6 **不改協定**，只決定每個欄位填什麼。
 
 **A 的提案：以 main 為準，不另開一套。**
 
@@ -770,14 +790,16 @@ class VoteState(StrEnum):
 | `outcome`：`escaped`／`caught`／`tie`／`void` | ✅ | | |
 | `spy`、`answer`、`hint`、`spy_guess`、`guess_correct` | ✅ | | 只在正常結算出現 |
 | `drawings[]`：`drawing_index`、`author_name`、`votes`、`marked` | ✅ | | 只在正常結算出現；`marked`＝參考圖 |
-| `violations[]`、`removed_players` | ✅ | | v6 沒有違規：`violations` 一律 `[]`；`removed_players` 放中途離開的人 |
+| `drawings[].flagged` | | ✅ | **v6 恆為 `false`**（沒有審查）；欄位照送，因為 #39 的接收端要求它 |
+| `violations[]`、`removed_players` | ✅ | | **v6 `violations` 恆為 `[]`**，但一定要送（接收端要求陣列）；`removed_players` 放本局中途離開的人，沒有就 `[]` |
 | `scores`：每位玩家的**累計總分** | ✅ | | |
 | `match_id`、`attempt_id` | | ✅ | 防重播（DESIGN 第 7 節） |
+| `void_reason` | | ✅ | 正常結算為 `null`；**v6 作廢恆為 `"disconnect"`**（`reference` 不會出現） |
 | `deltas`：每位玩家**本局**加減分 | | ✅ | UI 分數畫面要顯示「本局 ＋8」 |
 | `completed_rounds` | | ✅ | 開房者斷線時的分數快照要用（11.2） |
 | `drawings[].drawing` | | ✅ | 間諜在公開前沒看過全部的畫，公開畫面要有圖 |
 
-3. **作廢照 ADR 0005，不公開秘密**：v6 只剩一種作廢（`VOID_DISCONNECT`，提交前有人斷線）。只送 `outcome="void"`、`scores`、`deltas`（全為 0）、`violations`（`[]`）、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
+3. **作廢照 ADR 0005，不公開秘密**：v6 只剩一種作廢（`VOID_DISCONNECT`，提交前有人斷線）。只送 `outcome="void"`、`void_reason="disconnect"`、`scores`、`deltas`（全為 0）、`violations`（`[]`）、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
 4. ~~受處分玩家的公開範圍~~：v6 沒有處罰，不需要。
 5. **永遠不公開**：誰投給誰。只公開每張畫的總票數。
 6. **不偽造資料**：沒產生的東西就不放進欄位，不補白紙、不補 0 票。
@@ -898,13 +920,13 @@ BLANK_DRAWING = Drawing()
 | :--- | :--- | :--- |
 | R1 | 計分平衡：10 人時投中間諜的一般玩家拿 23 分，間諜最多 +3 | 試玩後調 `ScoreRules` |
 | R3 | 開房者的電腦保有秘密，理論上他能偷看 | 接受（期末專案），報告中說明 |
-| R4 | **沒有防寫字作弊**（v6 拿掉審查） | 口頭規則＋UI 提醒；報告列為已知限制 |
+| R4 | **沒有防寫字作弊**（v6 暫緩審查） | 口頭規則＋UI 提醒；報告列為已知限制 |
 | R5 | 平票＝間諜在最高票中，要猜；沒有有效票也要猜；最高票都不是間諜＝逃脫（v5.3 對齊 UI） | **待 team leader 核准** |
 | R9 | 分數畫面等開房者按「下一局」：開房者若一直不按，遊戲會停住 | 接受；開房者離開＝遊戲結束，不會卡死別人 |
 | R7 | 4～10 人 | A 提案，**待 team leader 核准** |
 | R8 | 投票時一般玩家在 REVEAL 前看到匿名畫作，和 ADR 0005「REVEAL 前畫作只給房主」衝突 | ADR 0008 部分取代 0005 |
 
-**核准流程：** 第 1 節與 R5～R8 已寫成 ADR 0008（依賴 #5 的 ADR 0007，部分取代 0005），在 PR #14 等 team leader 核准。v6 拿掉審查後，R4 改為已知限制。
+**核准流程：** 第 1 節與 R5～R8 已寫成 ADR 0008（依賴 #5 的 ADR 0007，部分取代 0005），在 PR #14 等 team leader 核准。v6 暫緩審查，R4 改為已知限制。
 
 ---
 
