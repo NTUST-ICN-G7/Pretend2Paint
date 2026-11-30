@@ -464,10 +464,12 @@ class TestManagerSend(unittest.TestCase):
         self.assertEqual(self.pool.sent, [])
 
     def test_broadcast_vote_result_and_game_over(self):
-        self.manager.broadcast_vote_result(status="done", **GAME)
+        self.manager.broadcast_vote_result(status="spy_caught", **GAME)
         self.manager.broadcast_game_over(reason="finished", ranking=[["a", 10, 1]])
         first, second = self.pool.broadcasted
-        self.assertEqual(decode_one(first), (PacketType.VOTE_RESULT, GAME | {"status": "done"}))
+        self.assertEqual(
+            decode_one(first), (PacketType.VOTE_RESULT, GAME | {"status": "spy_caught"})
+        )
         self.assertEqual(
             decode_one(second),
             (PacketType.GAME_OVER, {"reason": "finished", "ranking": [["a", 10, 1]]}),
@@ -711,7 +713,7 @@ class TestGamePacketReceive(unittest.TestCase):
         | {"label": "D1", "drawing": DRAWING, "index": 1, "total": 4, "flags_left": 0},
         PacketType.REVIEW_FLAG: GAME | {"label": "D1"},
         PacketType.GALLERY: GAME | {"items": ITEMS, "safe_label": None, "options": ["D1"]},
-        PacketType.VOTE_RESULT: GAME | {"status": "done"},
+        PacketType.VOTE_RESULT: GAME | {"status": "spy_caught"},
         PacketType.SPY_GALLERY: GAME | {"items": ITEMS},
         PacketType.GAME_OVER: {"reason": "finished", "ranking": []},
     }

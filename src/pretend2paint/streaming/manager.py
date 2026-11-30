@@ -14,6 +14,7 @@ from pretend2paint.common.types import Phase, PlayerId, Role
 from .protocol import (
     BROADCAST_TYPES,
     PACKET_TYPES,
+    STREAM_PROTOCOL_VERSION,
     PacketType,
     StreamPacket,
     StreamPacketDecoder,
@@ -25,6 +26,11 @@ logger = logging.getLogger(__name__)
 
 type Handler = Callable[[PlayerId, dict], None]
 """上層的 handler：``handler(peer_id, payload)``。"""
+
+
+def _with_req(payload: dict, req: int | None) -> dict:
+    """有給 ``req`` 才放進 payload（DESIGN.md 7.3 的操作編號，選填）。"""
+    return payload if req is None else {**payload, "req": req}
 
 
 class ConnectionPool(Protocol):
@@ -100,17 +106,28 @@ class StreamManager:
                 logger.exception("Handler for packet %s raised.", packet_name(packet_type))
 
     # ------------------------------------------------------------------ 送出（單播）
-    def send_join_room(self, target_peers: Iterable[PlayerId], nickname: str) -> None:
-        """向選定的房主送出自己的暱稱。"""
-        self._send_to(PacketType.JOIN_ROOM, {"nickname": nickname}, target_peers, single=True)
+    def send_join_room(
+        self,
+        target_peers: Iterable[PlayerId],
+        nickname: str,
+        *,
+        req: int | None = None,
+        protocol_version: int = STREAM_PROTOCOL_VERSION,
+    ) -> None:
+        """向選定的房主送出自己的暱稱，並自動帶上協定版本（同版本才能組房，由 Core 比對）。"""
+        payload = _with_req({"nickname": nickname, "protocol_version": protocol_version}, req)
+        self._send_to(PacketType.JOIN_ROOM, payload, target_peers, single=True)
 
-    def send_update_config(self, target_peers: Iterable[PlayerId], settings: dict) -> None:
+    def send_update_config(
+        self, target_peers: Iterable[PlayerId], settings: dict, *, req: int | None = None
+    ) -> None:
         """向房主程式送出要變更的公開設定。"""
-        self._send_to(PacketType.UPDATE_CONFIG, {"settings": settings}, target_peers, single=True)
+        payload = _with_req({"settings": settings}, req)
+        self._send_to(PacketType.UPDATE_CONFIG, payload, target_peers, single=True)
 
-    def send_start_game(self, target_peers: Iterable[PlayerId]) -> None:
+    def send_start_game(self, target_peers: Iterable[PlayerId], *, req: int | None = None) -> None:
         """向房主程式提出開始遊戲的要求。"""
-        self._send_to(PacketType.START_GAME, {}, target_peers, single=True)
+        self._send_to(PacketType.START_GAME, _with_req({}, req), target_peers, single=True)
 
     def send_draw_stroke(self, target_peers: Iterable[PlayerId], stroke_data: dict) -> None:
         """已淘汰：core 不再使用筆畫封包，請改用 ``send_canvas_snapshot``。"""
@@ -121,18 +138,29 @@ class StreamManager:
         self._send_to(PacketType.SPY_SELECT_REF, {"index": index}, target_peers)
 
     def send_next_round(
-        self, target_peers: Iterable[PlayerId], *, match_id: str, attempt_id: int
+        self,
+        target_peers: Iterable[PlayerId],
+        *,
+        match_id: str,
+        attempt_id: int,
+        req: int | None = None,
     ) -> None:
         """開房者 → 房主程式：分數畫面按「下一局」。只允許一個對象。"""
-        payload = {"match_id": match_id, "attempt_id": attempt_id}
+        payload = _with_req({"match_id": match_id, "attempt_id": attempt_id}, req)
         self._send_to(PacketType.NEXT_ROUND, payload, target_peers, single=True)
 
     def send_canvas_snapshot(
-        self, target_peers: Iterable[PlayerId], drawing: dict, *, match_id: str, attempt_id: int
+        self,
+        target_peers: Iterable[PlayerId],
+        drawing: dict,
+        *,
+        match_id: str,
+        attempt_id: int,
+        req: int | None = None,
     ) -> None:
         """玩家 → 房主：交出自己的畫（可重複送，以最後一次為準由 core 決定）。"""
         payload = {"match_id": match_id, "attempt_id": attempt_id, "drawing": drawing}
-        self._send_to(PacketType.CANVAS_SNAPSHOT, payload, target_peers)
+        self._send_to(PacketType.CANVAS_SNAPSHOT, _with_req(payload, req), target_peers)
 
     def send_deal_word(
         self,
@@ -184,11 +212,17 @@ class StreamManager:
         self._send_to(PacketType.REVIEW_ITEM, payload, target_peers, single=True)
 
     def send_review_flag(
-        self, target_peers: Iterable[PlayerId], label: str, *, match_id: str, attempt_id: int
+        self,
+        target_peers: Iterable[PlayerId],
+        label: str,
+        *,
+        match_id: str,
+        attempt_id: int,
+        req: int | None = None,
     ) -> None:
         """玩家 → 房主：檢舉編號 ``label`` 的畫含可辨認文字。"""
         payload = {"match_id": match_id, "attempt_id": attempt_id, "label": label}
-        self._send_to(PacketType.REVIEW_FLAG, payload, target_peers)
+        self._send_to(PacketType.REVIEW_FLAG, _with_req(payload, req), target_peers)
 
     def send_gallery(
         self,
@@ -218,24 +252,42 @@ class StreamManager:
         self._send_to(PacketType.SPY_GALLERY, payload, target_peers, single=True)
 
     def send_vote(
-        self, target_peers: Iterable[PlayerId], label: str | None, *, match_id: str, attempt_id: int
+        self,
+        target_peers: Iterable[PlayerId],
+        label: str | None,
+        *,
+        match_id: str,
+        attempt_id: int,
+        req: int | None = None,
     ) -> None:
         """玩家 → 房主：投給編號 ``label`` 的畫；``None`` 代表主動棄票（匿名，不用玩家 ID）。"""
         payload = {"match_id": match_id, "attempt_id": attempt_id, "label": label}
-        self._send_to(PacketType.VOTE, payload, target_peers)
+        self._send_to(PacketType.VOTE, _with_req(payload, req), target_peers)
 
     def send_spy_guess(
-        self, target_peers: Iterable[PlayerId], text: str, *, match_id: str, attempt_id: int
+        self,
+        target_peers: Iterable[PlayerId],
+        text: str,
+        *,
+        match_id: str,
+        attempt_id: int,
+        req: int | None = None,
     ) -> None:
         """間諜 → 房主：猜答案。"""
         payload = {"match_id": match_id, "attempt_id": attempt_id, "text": text}
-        self._send_to(PacketType.SPY_GUESS, payload, target_peers)
+        self._send_to(PacketType.SPY_GUESS, _with_req(payload, req), target_peers)
 
     # ------------------------------------------------------------------ 送出（廣播）
     def broadcast_room_state(
-        self, owner: PlayerId, accepting: bool, players: list[dict], settings: dict
+        self,
+        owner: PlayerId,
+        accepting: bool,
+        players: list[dict],
+        settings: dict,
+        *,
+        protocol_version: int = STREAM_PROTOCOL_VERSION,
     ) -> None:
-        """公告房主、公開名單與大廳設定。"""
+        """公告房主、公開名單與大廳設定，並自動帶上房主的協定版本。"""
         if self._local_peer_id is not None and self._local_peer_id != owner:
             raise ValueError("room owner must be the local sender")
         self._broadcast(
@@ -245,6 +297,7 @@ class StreamManager:
                 "accepting": accepting,
                 "players": players,
                 "settings": settings,
+                "protocol_version": protocol_version,
             },
         )
 
