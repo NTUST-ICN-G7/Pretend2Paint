@@ -28,3 +28,21 @@ Use index cards labeled A–G, report chips, three color tokens per tile, and a 
 Before leaving the meeting, each person explains from memory who sees the reference, which action affects guilt, why a report can fail on real text, where redistribution points originate, and what happens on a disconnect. Independently tally answers and track the least understood term. For a pilot, use a pre-labeled truth sheet and compare paired rates and median time. Predeclare that suspicion is retained only if players can reliably distinguish it from reports, and that pairs must maintain legibility and error rates while shortening total time. Record counts and anonymized round-level results. Human comprehension, actual play validation and UI rendering are **NOT TESTED** here.
 
 會議結束前，每人用自己的話說明誰見過參考圖、哪個操作計入成立、為何真文字仍可能未成立、分配資金從哪裡來、斷線如何結算。分開計數並記錄最容易誤解的詞。小規模試玩使用預標真值表，比較配對正確率及時間中位數。事先訂下採用條件：玩家能穩定分辨「懷疑」與「正式檢舉」，雙張在縮短總時間時仍維持可讀性與錯誤率。記錄實際人數與匿名局級結果。真人理解、實際試玩、介面呈現目前皆為 **NOT TESTED**。
+
+## Five-minute second-guess exercise | 五分鐘二猜桌遊演練
+
+**Minute 1.** Deal four roles, mark one reference privately and hand out one formal-report chip per civilian. A separate unlimited suspicion mark costs no chip and never hides a drawing. Have two civilians report one picture. In the reference case the spy has already seen it, so void the attempt without voting or guessing. In the non-reference case retain it in civilian voting but hide it from the spy's first gallery.
+
+**第 1 分鐘。** 發四人角色，私下標參考圖、每位一般玩家一枚正式檢舉籌碼。不限圖數的懷疑標記不耗籌碼、不遮圖。兩名一般玩家檢舉同一圖。若它是參考圖，間諜已看過，直接作廢不投不猜。若是其他畫，一般玩家仍能投它，但間諜首猜看不到。
+
+**Minutes 2–3.** For a seven-player table, six civilians each have two chips and four votes are needed to flag an image. The cap protects the spy against losing every new picture while preserving room to report genuinely ambiguous text. First play the existing single-guess rule. Then run a separate card with one private retry after an initial miss, using a category or feature clue instead of showing the answer. For a fair comparison use a different topic in each run. Until the retry closes, only the host knows the answer; no authors or reviewer IDs are printed on tiles.
+
+**第 2～3 分鐘。** 七人局六名一般玩家各兩籌碼，四票成立。額度防止間諜所有新圖都被遮，也保留有人檢舉疑似文字的空間。先玩現有一猜，再用另一題試首猜錯後私下重試，給分類或特徵、不直接給答案。公平比較不要用同題。二猜結束前僅房主知道答案，牌面無作者與檢舉者身分。
+
+**Minute 4.** Put the spy two points ahead. A second-stage success earns the spy three, but the same rival receives five plus three in report awards for two pictures. The spy now loses by three, so timing out can preserve the lead. Replay with no report points and ask what changes. A team can test second guesses without making them count for rank (TG8).
+
+**第 4 分鐘。** 設間諜領先 2 分。二猜對時自己多 3，對手在兩張圖分得 5+3，結果間諜落後 3 分，故逾時可能保住領先。用無檢舉分重玩並問差異。也能先讓二猜只供挑戰，不影響名次（TG8）。
+
+**Minute 5.** Each player explains what the Demo actually ships, who sees which drawing, why these votes may be wrong, and whether a later answer can change the score. Use the full protocol for data collection. [Playtest protocol](PLAYTEST_PROTOCOL.md)
+
+**第 5 分鐘。** 每人解釋 Demo 實際範圍、誰可看哪張圖、為何兩票可能誤判，以及二猜是否會改分。需要記資料時使用[完整試玩規程](PLAYTEST_PROTOCOL.md)。
