@@ -19,6 +19,9 @@ class PacketType(IntEnum):
     """封包類型。已發布的編號不可重新分配（見 docs/protocol.md）。
 
     是 ``IntEnum``，所以 log 與除錯時看得到名稱，也可以直接當整數比較或放進 header。
+
+    ``DRAW_STROKE`` 與 ``SPY_SELECT_REF`` 已淘汰（core 不再使用，ADR 0008）：
+    編號保留、不可重新分配，收發仍可用，但新程式不應再用。
     """
 
     DRAW_STROKE = 0x01
@@ -34,6 +37,13 @@ class PacketType(IntEnum):
     ROOM_STATE = 0x0B
     UPDATE_CONFIG = 0x0C
     START_GAME = 0x0D
+    NEXT_ROUND = 0x0E
+    REVIEW_ITEM = 0x0F
+    REVIEW_FLAG = 0x10
+    GALLERY = 0x11
+    VOTE_RESULT = 0x12
+    SPY_GALLERY = 0x13
+    GAME_OVER = 0x14
 
 
 PACKET_TYPES = frozenset(PacketType)
@@ -49,30 +59,76 @@ def packet_name(packet_type: int) -> str:
 
 
 BROADCAST_TYPES = frozenset(
-    {PacketType.ROUND_STATE_SYNC, PacketType.ROUND_RESULT, PacketType.ROOM_STATE}
+    {
+        PacketType.ROUND_STATE_SYNC,
+        PacketType.ROUND_RESULT,
+        PacketType.ROOM_STATE,
+        PacketType.VOTE_RESULT,
+        PacketType.GAME_OVER,
+    }
 )
 """唯一允許廣播的類型。其餘一律單播（ADR 0005：機密資訊不可廣播）。"""
 
+GAME_ID_FIELDS = ("match_id", "attempt_id")
+"""遊戲中封包都要帶的場次與開局編號（DESIGN.md 第 7 節）；不符由 core 丟掉。"""
+
 REQUIRED_FIELDS: dict[int, tuple[str, ...]] = {
-    PacketType.DRAW_STROKE: (),
-    PacketType.SPY_SELECT_REF: ("index",),
+    PacketType.DRAW_STROKE: (),  # 已淘汰
+    PacketType.SPY_SELECT_REF: ("index",),  # 已淘汰
     PacketType.ROUND_STATE_SYNC: (),  # legacy state or full phase sync
-    PacketType.CANVAS_SNAPSHOT: ("image",),
-    PacketType.DEAL_WORD: ("text",),
-    PacketType.SPY_REFERENCE: ("image",),
-    PacketType.VOTE: ("target",),
-    PacketType.SPY_GUESS: ("guess",),
+    PacketType.CANVAS_SNAPSHOT: (*GAME_ID_FIELDS, "drawing"),
+    PacketType.DEAL_WORD: (*GAME_ID_FIELDS, "role", "text"),
+    PacketType.SPY_REFERENCE: (*GAME_ID_FIELDS, "drawing"),
+    PacketType.VOTE: (*GAME_ID_FIELDS, "label"),
+    PacketType.SPY_GUESS: (*GAME_ID_FIELDS, "text"),
     PacketType.ROUND_RESULT: ("scores",),
     PacketType.JOIN_ROOM: ("nickname",),
     PacketType.ROOM_STATE: ("owner", "accepting", "players", "settings"),
     PacketType.UPDATE_CONFIG: ("settings",),
     PacketType.START_GAME: (),
+    PacketType.NEXT_ROUND: GAME_ID_FIELDS,
+    PacketType.REVIEW_ITEM: (*GAME_ID_FIELDS, "label", "drawing", "index", "total", "flags_left"),
+    PacketType.REVIEW_FLAG: (*GAME_ID_FIELDS, "label"),
+    PacketType.GALLERY: (*GAME_ID_FIELDS, "items", "safe_label", "options"),
+    PacketType.VOTE_RESULT: (*GAME_ID_FIELDS, "status"),
+    PacketType.SPY_GALLERY: (*GAME_ID_FIELDS, "items"),
+    PacketType.GAME_OVER: ("reason", "ranking"),
 }
 """各封包 payload 必備的欄位；收到缺欄位的封包會被丟棄，不會交給上層。"""
 
 ROUND_RESULT_OUTCOMES = ("escaped", "caught", "tie", "void")
 ROUND_RESULT_DETAILS = ("spy", "answer", "hint", "spy_guess", "guess_correct", "drawings")
 ROUND_RESULT_PENALTIES = ("violations", "removed_players")
+ROUND_RESULT_META = ("match_id", "attempt_id", "void_reason", "deltas", "completed_rounds")
+ROUND_RESULT_VOID_REASONS = ("reference", "disconnect")
+
+GAME_PACKET_TYPES = frozenset(
+    {
+        PacketType.CANVAS_SNAPSHOT,
+        PacketType.DEAL_WORD,
+        PacketType.SPY_REFERENCE,
+        PacketType.VOTE,
+        PacketType.SPY_GUESS,
+        PacketType.NEXT_ROUND,
+        PacketType.REVIEW_ITEM,
+        PacketType.REVIEW_FLAG,
+        PacketType.GALLERY,
+        PacketType.VOTE_RESULT,
+        PacketType.SPY_GALLERY,
+        PacketType.GAME_OVER,
+    }
+)
+"""由 ``_game_packet_error`` 檢查的類型（含 GAME_OVER，它沒有場次編號）。"""
+
+ANONYMOUS_TYPES = frozenset(
+    {
+        PacketType.SPY_REFERENCE,
+        PacketType.REVIEW_ITEM,
+        PacketType.GALLERY,
+        PacketType.SPY_GALLERY,
+    }
+)
+"""畫作不可帶作者或角色的封包（ADR 0008 機密規則 B）：多出任何欄位一律丟棄。"""
 
 
 def _typed_fields(record: object, fields: dict[str, type]) -> bool:
@@ -138,6 +194,88 @@ def _round_state_error(payload: dict) -> str | None:
     return None
 
 
+def _is_drawing(value: object) -> bool:
+    """只確認是 JSON 物件；畫作內容的格式由 core 的 drawing_codec 檢查。"""
+    return isinstance(value, dict)
+
+
+def _gallery_items_error(items: object) -> str | None:
+    if not isinstance(items, list):
+        return "items must be an array"
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or item.keys() != {"label", "drawing"}
+            or type(item["label"]) is not str
+            or not _is_drawing(item["drawing"])
+        ):
+            return "gallery items require only label and drawing"
+    return None
+
+
+def _game_packet_error(packet_type: int, payload: dict) -> str | None:
+    """檢查遊戲中封包：場次編號與各類型的欄位型別。"""
+    has_ids = GAME_ID_FIELDS[0] in REQUIRED_FIELDS[packet_type]
+    if has_ids and (type(payload["match_id"]) is not str or type(payload["attempt_id"]) is not int):
+        return "match_id must be a string and attempt_id an integer"
+    if packet_type in ANONYMOUS_TYPES and payload.keys() != set(REQUIRED_FIELDS[packet_type]):
+        return "anonymous packet must not carry extra fields"
+
+    match packet_type:
+        case PacketType.CANVAS_SNAPSHOT | PacketType.SPY_REFERENCE:
+            return None if _is_drawing(payload["drawing"]) else "drawing must be an object"
+        case PacketType.DEAL_WORD:
+            if not isinstance(payload["text"], str) or payload["role"] not in (
+                Role.CIVILIAN,
+                Role.SPY,
+            ):
+                return "invalid private deal"
+        case PacketType.VOTE:
+            if payload["label"] is not None and type(payload["label"]) is not str:
+                return "label must be a string or null"
+        case PacketType.SPY_GUESS:
+            return None if type(payload["text"]) is str else "text must be a string"
+        case PacketType.REVIEW_ITEM:
+            counts = ("index", "total", "flags_left")
+            if type(payload["label"]) is not str or not _is_drawing(payload["drawing"]):
+                return "invalid review item"
+            if any(type(payload[key]) is not int for key in counts):
+                return "review counts must be integers"
+        case PacketType.REVIEW_FLAG:
+            return None if type(payload["label"]) is str else "label must be a string"
+        case PacketType.GALLERY:
+            if payload["safe_label"] is not None and type(payload["safe_label"]) is not str:
+                return "safe_label must be a string or null"
+            if not isinstance(payload["options"], list):
+                return "options must be an array"
+            return _gallery_items_error(payload["items"])
+        case PacketType.SPY_GALLERY:
+            return _gallery_items_error(payload["items"])
+        case PacketType.VOTE_RESULT:
+            return None if type(payload["status"]) is str else "status must be a string"
+        case PacketType.GAME_OVER:
+            if type(payload["reason"]) is not str or not isinstance(payload["ranking"], list):
+                return "invalid game over"
+    return None
+
+
+def _round_result_meta_error(payload: dict, outcome: str) -> str | None:
+    """結算的場次、作廢原因、本局加減分與已完成回合數（DESIGN.md 7.1）。"""
+    if not all(key in payload for key in ROUND_RESULT_META):
+        return "round result requires match_id, attempt_id, void_reason, deltas, completed_rounds"
+    if not _typed_fields(payload, {"match_id": str, "attempt_id": int, "completed_rounds": int}):
+        return "invalid round result ids"
+    deltas = payload["deltas"]
+    if not isinstance(deltas, dict) or any(
+        type(k) is not str or type(v) is not int for k, v in deltas.items()
+    ):
+        return "deltas must map player ids to integers"
+    reason = payload["void_reason"]
+    if outcome == "void":
+        return None if reason in ROUND_RESULT_VOID_REASONS else "unknown void_reason"
+    return None if reason is None else "void_reason must be null unless outcome is void"
+
+
 def _round_result_error(payload: dict) -> str | None:
     scores = payload["scores"]
     if not isinstance(scores, dict) or any(
@@ -147,7 +285,8 @@ def _round_result_error(payload: dict) -> str | None:
     if "outcome" not in payload:
         if not _typed_fields(payload, {"spy": str, "answer": str}):
             return "legacy round result requires spy and answer"
-        if any(key in payload for key in ROUND_RESULT_DETAILS[2:] + ROUND_RESULT_PENALTIES):
+        extended = ROUND_RESULT_DETAILS[2:] + ROUND_RESULT_PENALTIES + ROUND_RESULT_META
+        if any(key in payload for key in extended):
             return "extended round result requires outcome"
         return None
 
@@ -164,8 +303,10 @@ def _round_result_error(payload: dict) -> str | None:
         for item in payload["violations"]
     ):
         return "invalid violation entry"
+    if error := _round_result_meta_error(payload, outcome):
+        return error
     if outcome == "void":
-        if payload.keys() - {"outcome", "scores", *ROUND_RESULT_PENALTIES}:
+        if payload.keys() - {"outcome", "scores", *ROUND_RESULT_PENALTIES, *ROUND_RESULT_META}:
             return "void round result can only include scores and penalty details"
         return None
 
@@ -178,6 +319,8 @@ def _round_result_error(payload: dict) -> str | None:
     for item in payload["drawings"]:
         if not _typed_fields(item, {"drawing_index": int, "author_name": str, "votes": int}):
             return "invalid drawing result"
+        if not _is_drawing(item.get("drawing")) or type(item.get("flagged")) is not bool:
+            return "drawing result requires drawing (object) and flagged (boolean)"
         if "marked" in item and type(item["marked"]) is not bool:
             return "marked must be a boolean"
     if payload["spy_guess"] is not None and not isinstance(payload["spy_guess"], str):
@@ -198,11 +341,8 @@ def payload_error(packet_type: int, payload: dict) -> str | None:
 
     if packet_type == PacketType.ROUND_STATE_SYNC:
         return _round_state_error(payload)
-    if packet_type == PacketType.DEAL_WORD and (
-        not isinstance(payload["text"], str)
-        or ("role" in payload and payload["role"] not in (Role.CIVILIAN, Role.SPY))
-    ):
-        return "invalid private deal"
+    if packet_type in GAME_PACKET_TYPES:
+        return _game_packet_error(packet_type, payload)
     if packet_type in (
         PacketType.JOIN_ROOM,
         PacketType.ROOM_STATE,

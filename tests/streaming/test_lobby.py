@@ -12,6 +12,8 @@ from pretend2paint.streaming import StreamManager, StreamPacket
 PLAYERS = [{"id": "host", "nickname": "房主"}]
 SETTINGS = {"rounds": 5, "phase_seconds": {"deal": 5, "review": 5.0}}
 ROOM = {"owner": "host", "accepting": True, "players": PLAYERS, "settings": SETTINGS}
+GAME = {"match_id": "m", "attempt_id": 1}
+DEAL = GAME | {"text": "水果", "role": "spy"}
 ROUND = {
     "phase": "deal",
     "match_id": "m",
@@ -52,7 +54,7 @@ def test_lobby_commands_require_one_server(method, args):
         (T.ROUND_STATE_SYNC, ROUND, ROUND | {"state": "drawing"}),
         (T.ROUND_STATE_SYNC, ROUND, ROUND | {"seconds_left": True}),
         (T.ROUND_STATE_SYNC, ROUND, {"phase": "deal"}),
-        (T.DEAL_WORD, {"text": "水果", "role": "spy"}, {"text": "水果", "role": "invalid"}),
+        (T.DEAL_WORD, DEAL, DEAL | {"role": "invalid"}),
     ],
 )
 def test_receiver_drops_bad_payload_then_delivers_good(packet, valid, invalid):
@@ -170,11 +172,11 @@ def test_lobby_over_tcp_and_local_delivery():
             host.broadcast_round_progress(**ROUND)
             for queue in inbox:
                 assert await queue.get() == (T.ROUND_STATE_SYNC, "host", ROUND | {"state": "deal"})
-            host.send_deal_word(["host"], "水果", role="spy")
+            host.send_deal_word(["host"], "水果", role="spy", **GAME)
             assert inbox[0].empty()  # local handler runs after the sending call returns
-            assert await inbox[0].get() == (T.DEAL_WORD, "host", {"text": "水果", "role": "spy"})
+            assert await inbox[0].get() == (T.DEAL_WORD, "host", DEAL)
             with pytest.raises(PeerNotConnectedError):
-                host.send_vote(["host", "missing"], "p3")
+                host.send_vote(["host", "missing"], "D2", **GAME)
             await asyncio.sleep(0)
             assert all(queue.empty() for queue in inbox)
         finally:

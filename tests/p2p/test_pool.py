@@ -8,8 +8,11 @@ import pytest
 
 from pretend2paint.p2p import ConnectionPool, HandshakeError, PeerNotConnectedError
 from pretend2paint.p2p.messages import (
+    FRAME_DATA,
+    FRAME_PING,
     HANDSHAKE_HEADER_SIZE,
     Hello,
+    encode_frame_header,
     encode_hello,
     parse_hello_header,
 )
@@ -302,5 +305,195 @@ def test_write_buffer_overflow_disconnects_slow_peer() -> None:
             stalled.set()
             await a.stop()
             server.close()
+
+    asyncio.run(scenario())
+
+
+async def fake_peer_server(
+    behaviour: Callable[[asyncio.StreamReader, asyncio.StreamWriter], object],
+) -> tuple[asyncio.Server, int]:
+    """假的節點：完成 handshake（peer_id="z"）後交給 behaviour。"""
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        header = await reader.readexactly(HANDSHAKE_HEADER_SIZE)
+        await reader.readexactly(parse_hello_header(header))
+        writer.write(encode_hello(Hello("z", "default", 0)))
+        try:
+            await behaviour(reader, writer)  # type: ignore[misc]
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, LOCALHOST, 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+def test_heartbeat_timeout_disconnects_silent_peer() -> None:
+    """對方完成 handshake 後完全不送資料（例如斷電、Wi-Fi 中斷）：逾時後觸發 peer_left。"""
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+
+        async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await release.wait()
+
+        server, port = await fake_peer_server(silent)
+        a = make_pool("a", heartbeat_interval=0.05, heartbeat_timeout=0.3)
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            await wait_until(lambda: ra.left == ["z"], timeout=3)
+            assert 0.25 <= loop.time() - start < 2
+            assert a.peers == frozenset()
+        finally:
+            release.set()
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_heartbeat_keeps_idle_connection_alive() -> None:
+    async def scenario() -> None:
+        kw = {"heartbeat_interval": 0.05, "heartbeat_timeout": 0.3}
+        a, b = make_pool("a", **kw), make_pool("b", **kw)
+        ra, rb = Recorder(a), Recorder(b)
+        await a.start()
+        await b.start()
+        try:
+            await a.connect(LOCALHOST, b.listen_port)
+            await asyncio.sleep(1.0)  # 遠超過 timeout，但心跳持續
+            assert a.peers == {"b"} and b.peers == {"a"}
+            assert ra.left == [] and rb.left == []
+            assert rb.data == {}  # 心跳不會交給上層
+        finally:
+            await a.stop()
+            await b.stop()
+
+    asyncio.run(scenario())
+
+
+def test_ping_frames_from_peer_count_as_alive_and_data_is_delivered() -> None:
+    async def scenario() -> None:
+        release = asyncio.Event()
+
+        async def pinger(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            for _ in range(10):
+                writer.write(encode_frame_header(FRAME_PING, 0))
+                await asyncio.sleep(0.05)
+            writer.write(encode_frame_header(FRAME_DATA, 2) + b"hi")
+            await release.wait()
+
+        server, port = await fake_peer_server(pinger)
+        a = make_pool("a", heartbeat_interval=0.05, heartbeat_timeout=0.2)
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            await wait_until(lambda: ra.data.get("z") == b"hi")
+            assert ra.left == []  # 0.5 秒 > timeout，但一直有 PING
+        finally:
+            release.set()
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_invalid_frame_disconnects() -> None:
+    async def scenario() -> None:
+        async def garbage(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.write(b"\x7f\x00\x00\x00\x00")  # 未知 frame 類型
+            await asyncio.sleep(1)
+
+        server, port = await fake_peer_server(garbage)
+        a = make_pool("a")
+        ra = Recorder(a)
+        await a.start()
+        try:
+            await a.connect(LOCALHOST, port)
+            await wait_until(lambda: ra.left == ["z"])
+        finally:
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_invalid_heartbeat_params() -> None:
+    with pytest.raises(ValueError):
+        ConnectionPool("a", discovery=False, heartbeat_interval=1, heartbeat_timeout=1)
+    with pytest.raises(ValueError):
+        ConnectionPool("a", discovery=False, heartbeat_interval=0, heartbeat_timeout=1)
+
+
+def test_duplicate_replacement_keeps_in_flight_data() -> None:
+    """重複連線時，被淘汰的那條上對方已經送出的資料不能遺失（例如加入房間的 JOIN_ROOM）。
+
+    假節點 z（id 較大）先連進來（C1，之後會被淘汰）；接著 a 主動連 z（C2，由較小的 id 發起，
+    會被保留）。z 回覆 C2 的 handshake 之後，才在 C1 上送出資料（z 還不知道 C1 要被淘汰）。
+    """
+
+    async def scenario() -> None:
+        a = make_pool("a")
+        ra = Recorder(a)
+        await a.start()
+        c1_reader, c1_writer = await asyncio.open_connection(LOCALHOST, a.listen_port)
+        c1_writer.write(encode_hello(Hello("z", "default", 0)))
+        header = await c1_reader.readexactly(HANDSHAKE_HEADER_SIZE)
+        await c1_reader.readexactly(parse_hello_header(header))
+        await wait_until(lambda: a.peers == {"z"})
+
+        async def on_c2(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            header = await reader.readexactly(HANDSHAKE_HEADER_SIZE)
+            await reader.readexactly(parse_hello_header(header))
+            writer.write(encode_hello(Hello("z", "default", 0)))
+            await writer.drain()
+            await asyncio.sleep(0.05)  # a 這時已經換到 C2、淘汰 C1
+            c1_writer.write(encode_frame_header(FRAME_DATA, 4) + b"JOIN")  # 舊連線上的最後資料
+            await asyncio.sleep(1)
+            writer.close()
+
+        server = await asyncio.start_server(on_c2, LOCALHOST, 0)
+        try:
+            await a.connect(LOCALHOST, server.sockets[0].getsockname()[1])
+            await wait_until(lambda: ra.data.get("z") == b"JOIN")
+            # a 半關閉了 C1：z 讀到 EOF（之前可能還有心跳）後也關掉，a 不應該觸發 peer_left
+            async with asyncio.timeout(3):
+                while await c1_reader.read(1024):
+                    pass
+            c1_writer.close()
+            await asyncio.sleep(0.1)
+            assert ra.left == [] and a.peers == {"z"}
+        finally:
+            await a.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_discovery_waits_before_dialing_so_manual_connect_wins() -> None:
+    """id 較小的一方從 discovery 看到對方後會先等一下；對方手動 connect 就不會產生重複連線。"""
+
+    async def scenario() -> None:
+        port_a, port_b = free_udp_port(), free_udp_port()
+        targets = [(LOCALHOST, port_a), (LOCALHOST, port_b)]
+        kw = {"discovery": True, "discovery_targets": targets, "discovery_interval": 0.05}
+        a = make_pool("a", discovery_port=port_a, **kw)
+        b = make_pool("b", discovery_port=port_b, **kw)
+        ra = Recorder(a)
+        await a.start()
+        await b.start()
+        try:
+            await b.connect(LOCALHOST, a.listen_port)
+            b.send("a", b"hello")
+            await asyncio.sleep(0.4)  # 好幾個公告間隔
+            assert ra.data.get("b") == b"hello"
+            assert a.peers == {"b"} and b.peers == {"a"} and ra.left == []
+        finally:
+            await a.stop()
+            await b.stop()
 
     asyncio.run(scenario())
