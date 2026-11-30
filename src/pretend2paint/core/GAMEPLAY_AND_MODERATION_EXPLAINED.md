@@ -46,3 +46,13 @@ Before leaving the meeting, each person explains from memory who sees the refere
 **Minute 5.** Each player explains what the Demo actually ships, who sees which drawing, why these votes may be wrong, and whether a later answer can change the score. Use the full protocol for data collection. [Playtest protocol](PLAYTEST_PROTOCOL.md)
 
 **第 5 分鐘。** 每人解釋 Demo 實際範圍、誰可看哪張圖、為何兩票可能誤判，以及二猜是否會改分。需要記資料時使用[完整試玩規程](PLAYTEST_PROTOCOL.md)。
+
+## Quick whole-game readout | 組員快速玩法說明
+
+The straightforward table uses four to ten players. Deal answers to civilians and a hint to the spy. Each civilian sketches without letters, digits or the answer. The spy privately sees one random civilian picture and tries to blend in. Civilians compare anonymous pictures and each makes one locked vote or abstains. Nobody votes for their own work or the marked reference. A caught or tied spy guesses once; when everyone abstains it is a tied/no-vote result. If only other drawings lead, the spy escapes without guessing. Reveal the completed result and continue, keeping your own art, deduction and disguise as the ways to win.
+
+簡單版是四到十人。一般玩家收答案、間諜收提示；一般玩家各畫，不寫字、數字或答案。間諜私看一張均抽的一般玩家畫，再畫得像知情者。一般玩家比較匿名作品，各鎖一票或棄票，不能投自己或已標示的參考圖。抓到或平票時間諜猜一次，全棄票也算平票／無票。若最高票只有其他圖，間諜逃脫、不猜。回合結算後公開，靠畫畫、推理和偽裝爭勝。
+
+Four players can try two pictures of a watermelon, one spare sketch and one imitation. A recognizable drawing style or blank canvas is a deduction problem, while a direct written answer can defeat the secret. The team can log the latter after the game. At seven players, a basic score trial gives +5 per correct vote instead of scaling with roster; test it on the same tally before adding side mechanisms. Paper comparisons and new moderation rules are optional research; December 2 first needs a complete live game.
+
+四人可用兩張西瓜、一張簡筆與一張模仿當同局。認得畫風或見到白紙是推理問題，直接寫答案則能破壞猜詞。後者可局後記錄。七人可對同一份票數紙上試固定投中 +5，不隨人數膨脹，先看名次和玩法感受再談新機制。對照及審查是候選，12/2 優先完成實際一局。

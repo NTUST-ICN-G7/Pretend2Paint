@@ -35,3 +35,11 @@ Status: research recommendation. ADR 0008 remains Proposed at the verified basel
 The next release increment is the existing Runtime-to-main integration, with end-to-end Demo verification. If the leader approves a separate study, first build a paper prototype and use R0/E0 with M1 and TG0 as the control. A private TG8/TG6 comparison needs one new timer, actor-bound stage IDs, a private bounded UI view and repeat/reorder tests. Adding rewards also needs policy preflight, scoring visibility, and complete projected boards, which is poor value on the current schedule. Leadership decisions are limited to whether the semester includes moderation at all, the definition of reportable text, and whether a small noncompetitive retry study may be run.
 
 下一個正式增量仍是 Runtime 接回主線並跑完整 Demo。若組長同意獨立研究，先做紙上版及 M1 固定額度、TG0、R0/E0 對照。TG8/TG6 私下比較須增加計時、角色綁定的 stage、受限的私有 UI 與重複／亂序測試。若再加獎金，還須事先驗證分差條件、協調計分顯示及試算完整分數板，不符合目前時程。只待三項決策：期末是否含審查、可檢舉文字定義、是否做小型非競賽二猜試玩。
+
+## Whole-game update | 從無審查基準重新選擇
+
+Start with the #38 S0 controls independently of #29. For the Demo, keep one conditional guess, one randomly selected civilian reference, locked anonymous votes, current score and approved disconnect semantics. Verify the recipient and wire gates before running the integrated game. For semester delivery prefer S0 unless post-game observations show repeated material leakage. Then compare simple S3 (fixed M1, no reporter points, reference void and non-reference filtering) against S0. Before S3, a private after-game observer note can establish whether there is a problem. Test either fixed individual ballot points or a different reference source separately. Keep the existing two-guess and economic studies as research comparators.
+
+以 #38 S0 為獨立對照。Demo 維持一次條件猜詞、一般玩家均抽參考圖、匿名鎖票、現行計分與已核准斷線。整合前核對收件及封包。期末先採 S0，除非局後觀察出現多次實質洩題，才對照精簡 S3（固定 M1、檢舉無分、參考圖作廢與其他圖過濾）。在 S3 前可先做局後觀察。固定個人投票分與更換參考來源應分開測。既有二猜與分數實驗保留作研究比較。
+
+[Independent baseline, alternatives and quantitative role exposure](WHOLE_GAME_DESIGN_REASSESSMENT.md) · [整體基準、替代方案與角色計算](WHOLE_GAME_DESIGN_REASSESSMENT.md)
