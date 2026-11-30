@@ -43,6 +43,10 @@ def test_demo_scores_only_the_ballot_and_guess(player_count: int) -> None:
             rules=ScoreRules(),
             outcome=outcome,
         )
+    with pytest.raises(RuleError, match="No open attempt"):
+        settle_void_disconnect(
+            progress=result.progress, players=players, spy_history=result.spy_history
+        )
     with pytest.raises(RuleError, match="Vote outcome"):
         settle_round(
             progress=opened,
@@ -65,4 +69,14 @@ def test_demo_disconnect_closes_attempt_without_recording_a_completed_round() ->
     with pytest.raises(RuleError, match="No open attempt"):
         settle_void_disconnect(
             progress=result.progress, players=players, spy_history=result.spy_history
+        )
+    spy, safe_author, voter = players[:3]
+    votes = {voter: spy}
+    vote = resolve_ballots(players, spy, safe_author, votes)
+    with pytest.raises(RuleError, match="No open attempt"):
+        settle_round(
+            progress=result.progress,
+            spy_history=result.spy_history,
+            rules=ScoreRules(),
+            outcome=RoundOutcome(players, spy, votes, vote, False, safe_author),
         )

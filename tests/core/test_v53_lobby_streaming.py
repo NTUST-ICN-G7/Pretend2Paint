@@ -31,6 +31,7 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
     deliveries = Counter()
     deals = {}
     round_sync = {}
+    rejections = []
 
     def dispatch(pid, effects):
         stream = streams[pid]
@@ -55,6 +56,9 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
                         stream.broadcast_round_progress(**effect.payload)
                     case _:
                         raise AssertionError(effect)
+            elif isinstance(effect, flow.Rejected):
+                assert pid == HOST
+                rejections.append(effect)
 
     async def pump_until(predicate):
         while not predicate():
@@ -119,6 +123,13 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
         assert deliveries[HOST, "UPDATE_CONFIG", HOST] == 1
         assert deliveries[HOST, "START_GAME", HOST] == 1
         assert all(deliveries[pid, "ROUND_STATE_SYNC", HOST] == 1 for pid in player_ids)
+        assert not rejections
+
+        # Exercise a retry over the host loopback even if the UI would suppress it.
+        streams[HOST].send_start_game([HOST])
+        await pump_until(lambda: bool(rejections))
+        assert [effect.reason for effect in rejections] == [flow.RejectReason.WRONG_PHASE]
+        assert deliveries[HOST, "START_GAME", HOST] == 2
 
         # Core A's current flow.GameServer ends at phase sync. Exercise the separate
         # Core B deal-to-Streaming port without pretending that A calls it yet.
@@ -144,6 +155,7 @@ async def _run_lobby_and_private_deal(player_count, host_is_spy):
             if pid != spy_id
         )
         assert all(deliveries[pid, "DEAL_WORD", HOST] == 1 for pid in player_ids)
+        assert [effect.reason for effect in rejections] == [flow.RejectReason.WRONG_PHASE]
         assert traffic.empty()
     finally:
         for pool in pools.values():
@@ -164,6 +176,32 @@ def test_core_a_codec_and_core_b_drawing_completion_share_one_model():
     drawings = complete_drawings(IDS, {IDS[0]: decoded})
     assert drawings[IDS[0]] == source
     assert all(drawings[pid] is BLANK_DRAWING for pid in IDS[1:])
+
+
+def test_ten_full_size_drawings_fit_in_one_gallery_packet():
+    # Use long decimal encodings with the current Core codec's limits of
+    # 500 strokes and 5,000 points per drawing.
+    coordinate = 1.2345678901234567e-307
+    stroke = Stroke("#123456", coordinate, ((coordinate, coordinate),) * 10)
+    source = Drawing((stroke,) * 500)
+    drawing = flow.drawing_to_payload(source)
+    assert flow.drawing_from_payload(drawing) == source
+    labels = [f"D{number}" for number in range(1, 11)]
+    payload = {
+        "match_id": "demo-gallery",
+        "attempt_id": 1,
+        "items": [{"label": label, "drawing": drawing} for label in labels],
+        "safe_label": labels[1],
+        "options": labels[2:],
+    }
+    stream = StreamManager(Mock())
+    gallery = Mock()
+    stream.register_handler(PacketType.GALLERY, gallery)
+
+    packet = StreamPacket.encode(PacketType.GALLERY, payload)
+    stream.handle_incoming_data(HOST, packet)
+
+    gallery.assert_called_once_with(HOST, payload)
 
 
 def test_current_streaming_accepts_lobby_and_demo_disconnect_result():
