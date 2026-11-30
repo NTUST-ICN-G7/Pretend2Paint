@@ -34,23 +34,28 @@ streaming 的程式允許 `ROOM_STATE`、`ROUND_STATE_SYNC`、`ROUND_RESULT`、`
 | `0x07` | `VOTE` † | 玩家 → 房主 | → 房主 | `{"label": str｜null}`：匿名畫作編號，`null` = 主動棄票 |
 | `0x08` | `SPY_GUESS` † | 間諜 → 房主 | → 房主 | `{"text": str}` |
 | `0x09` | `ROUND_RESULT` | 房主 → 所有人 | 廣播 | 回合結算，欄位見下方 |
-| `0x0A` | `JOIN_ROOM` | 玩家 → 房主 | 單播 | `{nickname: str}` |
-| `0x0B` | `ROOM_STATE` | 房主 → 全房 | 廣播 | `{owner: PlayerId, accepting: bool, players: [{id: PlayerId, nickname: str}], settings: object}` |
-| `0x0C` | `UPDATE_CONFIG` | 開房者 → 房主程式 | 單播 | `{settings: object}`，只含本次變更 |
-| `0x0D` | `START_GAME` | 開房者 → 房主程式 | 單播 | 空物件 `{}` |
+| `0x0A` | `JOIN_ROOM` | 玩家 → 房主 | 單播 | `{nickname: str, protocol_version: int}`，可附 `req` |
+| `0x0B` | `ROOM_STATE` | 房主 → 全房 | 廣播 | `{owner: PlayerId, accepting: bool, players: [{id: PlayerId, nickname: str}], settings: object, protocol_version: int}` |
+| `0x0C` | `UPDATE_CONFIG` | 開房者 → 房主程式 | 單播 | `{settings: object}`，只含本次變更；可附 `req` |
+| `0x0D` | `START_GAME` | 開房者 → 房主程式 | 單播 | 空物件 `{}`；可附 `req` |
 | `0x0E` | `NEXT_ROUND` † | 開房者 → 房主程式 | 單播 | 只有 `match_id`、`attempt_id`（只在 `ROUND_END` 有效，由 Core 判斷） |
 | `0x0F` | `REVIEW_ITEM` † | 房主 → 審查者 | **單播，一次一人** | `{"label": str, "drawing": object, "index": int, "total": int, "flags_left": int}`：1 張畫＋匿名編號，**不含作者** |
 | `0x10` | `REVIEW_FLAG` † | 玩家 → 房主 | → 房主 | `{"label": str}`：檢舉該編號的畫 |
-| `0x11` | `GALLERY` † | 房主 → 一般玩家 | **單播，一次一人** | `{"items": [{"label": str, "drawing": object}], "safe_label": str｜null, "options": list}`，**不含作者** |
-| `0x12` | `VOTE_RESULT` † | 房主 → 所有人 | 廣播 | `{"status": str}`：只公開狀態，不含誰投給誰 |
+| `0x11` | `GALLERY` † | 房主 → 一般玩家 | **單播，一次一人** | `{"items": [{"label": str, "drawing": object}], "safe_label": str｜null, "options": [str]}`，**不含作者**。`options` = 收件者可以投的匿名編號：不重複，且都是 `items` 裡的 `label`（Core 排除自己的畫與不可投的清白圖）；`items` 的 `label` 不可重複 |
+| `0x12` | `VOTE_RESULT` † | 房主 → 所有人 | 廣播 | `{"status": "spy_escaped"｜"spy_caught"｜"tie"}`：只公開狀態，不含誰投給誰；沒有有效票時也送 `tie` |
 | `0x13` | `SPY_GALLERY` † | 房主 → 間諜 | **單播，一次一人** | `{"items": [{"label": str, "drawing": object}]}`，**不含作者** |
-| `0x14` | `GAME_OVER` | 房主 → 所有人 | 廣播 | `{"reason": str, "ranking": list}`（沒有 `match_id`／`attempt_id`） |
+| `0x14` | `GAME_OVER` | 房主 → 所有人 | 廣播 | `{"reason": "finished"｜"host_left"｜"not_enough_players", "ranking": list}`（沒有 `match_id`／`attempt_id`） |
 
 大廳封包沿用 Core #22／#23 的欄位並只傳公開設定。`UPDATE_CONFIG` 可帶 `rounds: int`、`phase_seconds: {階段名稱: 秒數}`。`ROOM_STATE.settings` 另可帶 `min_players: int`、`max_players: int`。StreamManager 會核對房間公告中的 owner 與實際傳送者。Core 仍須依選定房間的 server_id 確認來源、檢查操作權限，以及處理暱稱重複與人數規則。
 
 `ROUND_STATE_SYNC` 支援兩種格式。舊呼叫只送 `state`。完整同步送 `phase`、`match_id: str`、`attempt_id: int`、`round_no: int`、`total_rounds: int`、`seconds_left: number | null`，並附相同的 `state` 供舊端讀取。新版接收端也接受只有完整欄位、未附 `state` 的訊息。當局與來源由 Core 比對。
 
 `DEAL_WORD` 的 `role` 必填（`civilian` 或 `spy`）。`SPY_REFERENCE`、`REVIEW_ITEM`、`GALLERY`、`SPY_GALLERY` 是**匿名封包**：欄位固定，多出任何欄位（例如 `author`、`role`）一律丟棄。
+
+### 協定版本與操作編號（DESIGN.md 7.3）
+
+- **`protocol_version`**（`int`）：`JOIN_ROOM` 與 `ROOM_STATE` 由 StreamManager 自動帶上 `STREAM_PROTOCOL_VERSION`（目前 `1`）。本期採「同版本才能組房」，**比對版本、回覆「版本不同」是 Core 的工作**，所以 streaming 只檢查型別；沒帶版本的封包仍會交給 Core。每次**不相容**地修改封包就把常數加 1。它和 p2p 的 `PROTOCOL_VERSION`（p2p 自己的訊息格式版本）是兩回事。
+- **`req`**（選填，`int`，至少 1）：玩家 → 房主的操作封包（`JOIN_ROOM`、`UPDATE_CONFIG`、`START_GAME`、`NEXT_ROUND`、`CANVAS_SNAPSHOT`、`REVIEW_FLAG`、`VOTE`、`SPY_GUESS`）可以帶操作編號，型別不對（含布林）會丟棄。編號怎麼產生、去重、對應回執都是 Core 的工作。回執封包 `ACTION_RESULT` 還沒有（見待決 #3）。匿名封包與 `ROOM_STATE` 不能帶 `req`。
 
 ### `ROUND_RESULT` 結算資料
 
@@ -83,6 +88,9 @@ streaming 的程式允許 `ROOM_STATE`、`ROUND_STATE_SYNC`、`ROUND_RESULT`、`
 - 缺少上表標示的必備欄位、欄位型別不符（含 `match_id` 不是字串、`attempt_id` 不是整數）
 - 匿名封包（`SPY_REFERENCE`、`REVIEW_ITEM`、`GALLERY`、`SPY_GALLERY`）帶有多餘欄位
 - `ROUND_STATE_SYNC` 的 `state` 不是合法的 `common.types.Phase` 值
+- `protocol_version` 不是整數，或 `req` 不是 ≥ 1 的整數（布林不算）
+- `VOTE_RESULT.status`、`GAME_OVER.reason` 不在上表列出的值內
+- `GALLERY.options` 不是「不重複、且都是 `items` 裡 `label` 的字串」，或 `GALLERY`／`SPY_GALLERY` 的 `items` 有重複的 `label`
 
 ## 機密規則（[ADR 0005](decisions/0005-secret-information.md)）
 
@@ -100,8 +108,8 @@ streaming 的程式允許 `ROOM_STATE`、`ROUND_STATE_SYNC`、`ROUND_RESULT`、`
 ## 待決問題
 
 1. ~~`DRAW_STROKE` 要不要用~~：已淘汰（core 不使用）。
-2. **畫作大小**：`drawing` 是筆畫物件（`strokes`），不再是 base64 PNG。`GALLERY` 一包含全部畫作（最多 10 人），單包仍受 4 MiB 上限；是否需要限制單張大小或拆包，待 Core／UI 確認。
-3. **`ACTION_RESULT`、`req`、`protocol_version`**：Core 提案（DESIGN.md 7.3），待組長確認，**尚未實作**。
-4. **`GAME_OVER`、`VOTE_RESULT.status`、`GALLERY.options` 的內容格式**：目前只檢查型別（`str`／`list`），細節由 Core 決定。`GAME_OVER` 目前不帶 `match_id`／`attempt_id`，與 DESIGN.md 7 節的「所有遊戲中封包都帶」是否要統一，待 Core 確認。
+2. ~~**畫作大小**~~：已確認。`drawing` 是筆畫物件（`strokes`），在 Core 的 `drawing_codec` 上限（每張 500 筆畫、5000 點）下，10 張的 `GALLERY` 最壞約 2.9 MB（Core B 實測 2,940,569 bytes；`tests/streaming/test_core_contract.py` 用最長的浮點數表示法量到約 2.84 MB），在 4 MiB 上限內，維持單一封包。大小測試在超過上限的 75% 時會失敗，提醒重新評估拆包（例如 Core 提高畫作上限時）。
+3. **`ACTION_RESULT`**：Core 提案（DESIGN.md 7.3，`{req, action, accepted, reason, attempt_id}`，房主單播給送出者），待 Streaming 同意、組長確認（#11 Q-12），**尚未實作**。`protocol_version` 與選填的 `req` 已實作（見上方）。
+4. **`GAME_OVER` 與投票欄位**：`VOTE_RESULT.status`、`GAME_OVER.reason`、`GALLERY.options` 已依 Core B（#37）收緊。尚未決定：(a) `GAME_OVER` 要不要帶 `match_id`／`attempt_id`（Core B 建議 Demo 沿用現有欄位，之後若要支援同一連線接續多場再統一新增）；(b) `GAME_OVER.ranking` 每一項的格式（Core 的 `ranking` 是 `(PlayerId, 分數, 名次)`，目前 streaming 只檢查是陣列）。
 5. 房間發現與 server_id 由 P2P、Core 與 UI 確認。開房者本機收發可由 StreamManager 的 `local_peer_id` 啟用，組裝端應只安排一次本機傳遞。
 6. 投票識別碼、下一局與操作回執，以及作廢和一般結算的公開範圍，見 #11、#14、#17。

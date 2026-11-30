@@ -82,21 +82,23 @@ manager.send_vote([host_id], "D3", match_id="m1", attempt_id=1)
 
 遊戲中封包（下表標 †）都要加 keyword 參數 `match_id: str`、`attempt_id: int`，型別不對會在送出前拋 `ValueError`；編號是否符合目前場次由 core 判斷。`drawing` 是 `{strokes: [...]}` 物件，streaming 只檢查它是物件，內容由 core 的 `drawing_codec` 檢查。
 
+玩家 → 房主的操作（下表標 ‡）另有選填的 keyword 參數 `req: int | None = None`（操作編號，至少 1；不給就不帶，型別不對送出前拋 `ValueError`）。編號怎麼產生、去重與對應回執是 core 的工作。`send_join_room` 會自動帶上 `protocol_version=STREAM_PROTOCOL_VERSION`，Core 收到後自己比對版本。
+
 | 方法 | 方向 | 說明 |
 | :--- | :--- | :--- |
-| `send_join_room(target_peers, nickname)` | 玩家 → 房主 | 單一收件者；Core 負責加入與暱稱規則 |
-| `send_update_config(target_peers, settings)` | 開房者 → 房主程式 | 單一收件者；傳入有變更的公開設定 |
-| `send_start_game(target_peers)` | 開房者 → 房主程式 | 單一收件者；Core 決定是否可開始 |
-| `send_next_round(target_peers, *, match_id, attempt_id)` † | 開房者 → 房主程式 | 單一收件者；分數畫面按「下一局」 |
-| `send_canvas_snapshot(target_peers, drawing, *, match_id, attempt_id)` † | 玩家 → 房主 | 交出自己的畫，可重複送 |
+| `send_join_room(target_peers, nickname, *, req=None, protocol_version=STREAM_PROTOCOL_VERSION)` ‡ | 玩家 → 房主 | 單一收件者；自動帶協定版本；Core 負責版本比對、加入與暱稱規則 |
+| `send_update_config(target_peers, settings, *, req=None)` ‡ | 開房者 → 房主程式 | 單一收件者；傳入有變更的公開設定 |
+| `send_start_game(target_peers, *, req=None)` ‡ | 開房者 → 房主程式 | 單一收件者；Core 決定是否可開始 |
+| `send_next_round(target_peers, *, match_id, attempt_id, req=None)` †‡ | 開房者 → 房主程式 | 單一收件者；分數畫面按「下一局」 |
+| `send_canvas_snapshot(target_peers, drawing, *, match_id, attempt_id, req=None)` †‡ | 玩家 → 房主 | 交出自己的畫，可重複送 |
 | `send_deal_word(target_peers, text, *, role, match_id, attempt_id)` † | 房主 → 單一玩家 | `role` 必填（`civilian`／`spy`）。一般玩家的 `text` 是答案，間諜是提示。**只能一個對象**，否則 `ValueError` |
 | `send_spy_reference(target_peers, drawing, *, match_id, attempt_id)` † | 房主 → 間諜 | 自動抽到的參考圖，不含作者。**只能一個對象** |
 | `send_review_item(target_peers, *, match_id, attempt_id, label, drawing, index, total, flags_left)` † | 房主 → 審查者 | 審查階段的一張畫，匿名編號。**只能一個對象** |
-| `send_review_flag(target_peers, label, *, match_id, attempt_id)` † | 玩家 → 房主 | 檢舉該編號的畫 |
-| `send_gallery(target_peers, items, *, safe_label, options, match_id, attempt_id)` † | 房主 → 一般玩家 | 投票用的全部畫作，`items` 每項只能有 `label`、`drawing`。**只能一個對象** |
+| `send_review_flag(target_peers, label, *, match_id, attempt_id, req=None)` †‡ | 玩家 → 房主 | 檢舉該編號的畫 |
+| `send_gallery(target_peers, items, *, safe_label, options, match_id, attempt_id)` † | 房主 → 一般玩家 | 投票用的全部畫作，`items` 每項只能有 `label`、`drawing`，`label` 不可重複；`options` 是可投的匿名編號（不重複，且都在 `items` 裡）。**只能一個對象** |
 | `send_spy_gallery(target_peers, items, *, match_id, attempt_id)` † | 房主 → 間諜 | 未違規的畫作，`items` 同上。**只能一個對象** |
-| `send_vote(target_peers, label, *, match_id, attempt_id)` † | 玩家 → 房主 | 投給匿名編號 `label`；`None` = 棄票 |
-| `send_spy_guess(target_peers, text, *, match_id, attempt_id)` † | 間諜 → 房主 | 猜答案 |
+| `send_vote(target_peers, label, *, match_id, attempt_id, req=None)` †‡ | 玩家 → 房主 | 投給匿名編號 `label`；`None` = 棄票 |
+| `send_spy_guess(target_peers, text, *, match_id, attempt_id, req=None)` †‡ | 間諜 → 房主 | 猜答案 |
 | ~~`send_draw_stroke(target_peers, stroke_data)`~~ | — | **已淘汰**（core 不再使用），仍可送出 |
 | ~~`send_spy_selection(target_peers, index)`~~ | — | **已淘汰**（參考圖改由房主自動抽選），仍可送出 |
 
@@ -108,23 +110,26 @@ manager.send_vote([host_id], "D3", match_id="m1", attempt_id=1)
 
 | 方法 | 說明 |
 | :--- | :--- |
-| `broadcast_room_state(owner, accepting, players, settings)` | 公告房主與公開名單；Core 必須比對 handler 的 peer_id 與所加入房間的 server_id |
+| `broadcast_room_state(owner, accepting, players, settings, *, protocol_version=STREAM_PROTOCOL_VERSION)` | 公告房主與公開名單，自動帶房主的協定版本；Core 必須比對 handler 的 peer_id 與所加入房間的 server_id，並比對版本 |
 | `broadcast_round_progress(*, phase, match_id, attempt_id, round_no, total_rounds, seconds_left)` | 完整階段同步，供 Core #22／#23；錯誤欄位送出前拋出 ValueError |
 | `broadcast_round_state(state: Phase \| str)` | 房主 → 所有人：同步回合階段。`state` 不是合法的 `Phase` 時丟 `ValueError` |
 | `broadcast_round_result(spy, answer, scores, *, outcome=None, hint=None, spy_guess=None, guess_correct=None, drawings=None, violations=None, removed_players=None, match_id=None, attempt_id=None, void_reason=None, deltas=None, completed_rounds=None)` | 房主 → 所有人：在回合結算時公布結果 |
-| `broadcast_vote_result(*, match_id, attempt_id, status)` | 房主 → 所有人：投票結果狀態（不含誰投給誰） |
-| `broadcast_game_over(*, reason, ranking)` | 房主 → 所有人：遊戲結束與最終排名 |
+| `broadcast_vote_result(*, match_id, attempt_id, status)` | 房主 → 所有人：投票結果狀態（不含誰投給誰）。`status` 只能是 `spy_escaped`、`spy_caught`、`tie`（沒有有效票時也送 `tie`），否則 `ValueError` |
+| `broadcast_game_over(*, reason, ranking)` | 房主 → 所有人：遊戲結束與最終排名。`reason` 只能是 `finished`、`host_left`、`not_enough_players`，否則 `ValueError` |
 
 Core 傳入 `outcome`（`escaped`、`caught`、`tie`、`void`）時，`match_id`、`attempt_id`、`deltas`、`completed_rounds` 也必須提供；`void_reason` 作廢時為 `reference`／`disconnect`，其餘為 `None`。一般結算還需傳入 `hint` 和 `drawings`（每項要有 `drawing`、`flagged`），猜題欄位可為 `None`。作廢時傳入 `spy=None`、`answer=None` 及分數、違規和出局資訊。未提供 `violations` 或 `removed_players` 時會送空陣列。既有的三參數呼叫仍會送出原格式。欄位形狀與限制請見 [通訊協定](../../../docs/protocol.md)。
 
 ### `PacketType`
 封包類型（`IntEnum`，log 與除錯時看得到名稱），給 `register_handler` 使用。數值與 payload 欄位見 `docs/protocol.md`。
 
+### `STREAM_PROTOCOL_VERSION`
+遊戲協定版本（目前 `1`），給 core 比對 `JOIN_ROOM`／`ROOM_STATE` 的 `protocol_version`，**不要自己寫死**。不是 p2p 的 `PROTOCOL_VERSION`。每次不相容地修改封包就加 1。
+
 ### `StreamPacket` / `StreamPacketDecoder`
 底層編解碼，一般情況下**不需要直接使用**，用 `StreamManager` 即可。
 
 - `StreamPacket.encode(packet_type: int, payload_dict: dict) -> bytes`
-- `StreamPacketDecoder.feed_data(data: bytes)`、`.parse_packets() -> list[tuple[int, dict]]`
+- `StreamPacketDecoder.feed_data(data: bytes)`、`.parse_packets() -> list[tuple[PacketType, dict]]`
 
 ## 與其他模組的約定
 
@@ -143,10 +148,9 @@ class ConnectionPool(Protocol):
 
 **提供給 core / canvas：**
 - core 註冊 handler 接收封包，用送出方法發封包，並負責決定「誰可以收」。
-- 封包大小上限為 4 MiB；圖片請先壓縮再送。
+- 單一封包上限為 4 MiB。在 core 的畫作上限（每張 500 筆畫、5000 點）下，10 張畫的 `GALLERY` 最壞約 2.9 MB，仍放得進單一封包。
 
 ## 尚未完成
-- [ ] `ACTION_RESULT`、操作請求編號 `req`、`protocol_version`：Core 提案（DESIGN.md 7.3），待組長確認後一起實作，目前**沒有**。
-- [ ] `GALLERY` 一包含全部畫作，可能超過 4 MiB 上限；是否限制單張大小或拆包，待 Core／UI 確認。
-- [ ] `GAME_OVER` 是否也要帶 `match_id`／`attempt_id`、`VOTE_RESULT.status` 與 `GALLERY.options` 的內容格式，待 Core 確認（目前只檢查型別）。
+- [ ] `ACTION_RESULT`：Core 提案（DESIGN.md 7.3），待 Streaming 同意與組長確認（#11 Q-12），目前**沒有**。`protocol_version` 與選填的 `req` 已實作。
+- [ ] `GAME_OVER` 是否也要帶 `match_id`／`attempt_id`，以及 `ranking` 每一項的格式，待 Core 確認（目前只檢查 `ranking` 是陣列）。
 - [ ] Core／啟動層確認房主本機收發由哪一層接線，P2P／UI 確認房間發現方式。
