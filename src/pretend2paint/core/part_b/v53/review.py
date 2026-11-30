@@ -149,6 +149,41 @@ def review_round(
     scores: ScoreRules,
 ) -> ReviewResolution:
     """Reject stale or inconsistent plans and calculate pending review updates."""
+    counts = _validated_counts(
+        plan, current_match_id, current_attempt_id, drawing_authors, votes, ledger
+    )
+    flagged = frozenset(drawing for drawing in plan.order if counts[drawing] >= plan.threshold)
+    authors, penalties, removed = _author_results(plan, flagged, scores)
+    reviewers = {}
+    for player in plan.players:
+        old_reviewer = ledger.reviewers.get(player, ReviewerRecord())
+        streak = old_reviewer.failure_streak
+        suspensions = old_reviewer.pending_suspensions - int(player in plan.suspended)
+        reported = set(votes.get(player, ()))
+        for drawing in plan.order:
+            if drawing not in reported:
+                continue
+            streak = 0 if drawing in flagged else streak + 1
+            if streak == 3:
+                penalties[player] += scores.reviewer_failure_three
+            elif streak >= 4:
+                penalties[player] += scores.reviewer_failure_four
+                suspensions += 1
+                streak = 0
+        reviewers[player] = ReviewerRecord(streak, suspensions)
+    return ReviewResolution(plan, flagged, penalties, removed, ModerationLedger(authors, reviewers))
+
+
+def _validated_counts(
+    plan: ReviewPlan,
+    current_match_id: str,
+    current_attempt_id: int,
+    drawing_authors: Mapping[DrawingId, PlayerId],
+    votes: Mapping[PlayerId, Sequence[DrawingId]],
+    ledger: ModerationLedger,
+    *,
+    suspensions_enabled: bool = True,
+) -> Counter[DrawingId]:
     people = candidate_players(plan.players)
     _validate_inputs(people, plan.spy, drawing_authors, ledger, current_attempt_id)
     civilians = frozenset(people) - {plan.spy}
@@ -166,7 +201,8 @@ def review_round(
         or set(plan.order) != drawing_authors.keys()
         or plan.eligible != civilians - plan.suspended
         or not plan.suspended <= pending
-        or len(plan.suspended) != min(len(pending), len(civilians) - threshold)
+        or len(plan.suspended)
+        != min(len(pending), len(civilians) - threshold) * int(suspensions_enabled)
         or (plan.quota, plan.threshold) != (quota, threshold)
     ):
         raise RuleError("Review plan does not match the current attempt")
@@ -186,15 +222,18 @@ def review_round(
         ):
             raise RuleError("Invalid review eligibility, target, duplicate or quota")
 
-    counts = Counter(drawing for selections in votes.values() for drawing in selections)
-    flagged = frozenset(drawing for drawing in plan.order if counts[drawing] >= threshold)
-    violating = {drawing_authors[drawing] for drawing in flagged}
+    return Counter(drawing for selections in votes.values() for drawing in selections)
+
+
+def _author_results(
+    plan: ReviewPlan, flagged: frozenset[DrawingId], scores: ScoreRules
+) -> tuple[dict[PlayerId, AuthorRecord], dict[PlayerId, int], frozenset[PlayerId]]:
+    violating = {plan.drawing_authors[drawing] for drawing in flagged}
     authors = {}
-    reviewers = {}
-    penalties = dict.fromkeys(people, 0)
+    penalties = dict.fromkeys(plan.players, 0)
     removed = set()
-    for player in people:
-        old_author = ledger.authors.get(player, AuthorRecord())
+    for player in plan.players:
+        old_author = plan.prior_ledger.authors.get(player, AuthorRecord())
         author = AuthorRecord(
             old_author.confirmed_violations + int(player in violating),
             0 if player in violating else old_author.clean_round_streak + 1,
@@ -206,21 +245,4 @@ def review_round(
             else:
                 removed.add(player)
 
-        old_reviewer = ledger.reviewers.get(player, ReviewerRecord())
-        streak = old_reviewer.failure_streak
-        suspensions = old_reviewer.pending_suspensions - int(player in plan.suspended)
-        reported = set(votes.get(player, ()))
-        for drawing in plan.order:
-            if drawing not in reported:
-                continue
-            streak = 0 if drawing in flagged else streak + 1
-            if streak == 3:
-                penalties[player] += scores.reviewer_failure_three
-            elif streak >= 4:
-                penalties[player] += scores.reviewer_failure_four
-                suspensions += 1
-                streak = 0
-        reviewers[player] = ReviewerRecord(streak, suspensions)
-    return ReviewResolution(
-        plan, flagged, penalties, frozenset(removed), ModerationLedger(authors, reviewers)
-    )
+    return authors, penalties, frozenset(removed)
