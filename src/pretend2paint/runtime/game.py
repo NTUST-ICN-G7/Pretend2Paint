@@ -10,10 +10,12 @@ runtime 不會另外轉交（DESIGN 第 7.2 節、issue #7）。
 """
 
 import asyncio
+import json
 import logging
 import queue
 import random
 from dataclasses import dataclass
+from importlib.resources import files
 from typing import Any
 
 from pretend2paint.common.app import (
@@ -29,6 +31,7 @@ from pretend2paint.common.app import (
     Shutdown,
 )
 from pretend2paint.common.types import PlayerId
+from pretend2paint.core import rules
 from pretend2paint.core.flow import (
     Broadcast,
     CancelTimer,
@@ -52,7 +55,7 @@ from pretend2paint.core.flow import (
     ViewChanged,
 )
 from pretend2paint.p2p import ConnectionPool, P2PError, RoomBrowser, RoomInfo, local_ip_addresses
-from pretend2paint.streaming import StreamManager
+from pretend2paint.streaming import STREAM_PROTOCOL_VERSION, StreamManager
 
 from .messages import BROADCAST_SENDERS, INBOUND, UNICAST_SENDERS
 
@@ -190,7 +193,15 @@ class GameRuntime:
         except ValueError as exc:
             self._emit(AppError(f"房間名稱不合法：{exc}"))
             return
-        server = GameServer(pool.peer_id, self._rng)
+        records = json.loads(
+            files("pretend2paint.core.part_b").joinpath("words.json").read_text(encoding="utf-8")
+        )
+        server = GameServer(
+            pool.peer_id,
+            self._rng,
+            words=rules.WordBank.from_records(records),
+            protocol_version=STREAM_PROTOCOL_VERSION,
+        )
         await self._stop_browser()
         room = self._wire(pool, server_id=pool.peer_id, server=server, room_name=cmd.room_name)
         try:
@@ -260,7 +271,13 @@ class GameRuntime:
         room_name: str | None,
     ) -> _Room:
         manager = StreamManager(pool, local_peer_id=pool.peer_id)
-        room = _Room(pool, manager, PlayerEngine(pool.peer_id, server_id), server, room_name)
+        room = _Room(
+            pool,
+            manager,
+            PlayerEngine(pool.peer_id, server_id, protocol_version=STREAM_PROTOCOL_VERSION),
+            server,
+            room_name,
+        )
         self._room = room
         pool.add_data_handler(manager.handle_incoming_data)
         pool.add_peer_left_handler(manager.remove_peer)

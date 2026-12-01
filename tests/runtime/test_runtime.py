@@ -4,6 +4,7 @@ import asyncio
 import logging
 import queue
 import socket
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
@@ -19,16 +20,25 @@ from pretend2paint.common.app import (
     RoomsUpdated,
     Shutdown,
 )
-from pretend2paint.common.types import Phase
+from pretend2paint.common.types import Drawing, Phase, Role, Stroke
+from pretend2paint.core import rules
 from pretend2paint.core.flow import (
     CastVote,
+    GuessWord,
     MessageType,
+    NextRound,
     StartGame,
+    SubmitDrawing,
     Unicast,
     UpdateConfig,
     ViewChanged,
 )
+from pretend2paint.core.flow.server import GameServer
+from pretend2paint.core.flow.views import VoteState
 from pretend2paint.runtime import GameRuntime, RuntimeOptions, RuntimeThread
+from pretend2paint.streaming import PacketType
+from pretend2paint.ui.app_logic import Screen, screen_for
+from pretend2paint.ui.round_result import round_result_model
 
 LOCALHOST = "127.0.0.1"
 
@@ -248,7 +258,9 @@ def test_unsupported_message_is_logged_not_crash(caplog: pytest.LogCaptureFixtur
             with caplog.at_level(logging.WARNING):
                 # 大廳投票：PlayerEngine 目前會在本機擋掉，不會送出
                 await c.runtime.handle_command(CastVote("D1"))
-                c.runtime._apply([Unicast(c.runtime.my_id, MessageType.VOTE, {"label": "D1"})])  # type: ignore[arg-type]
+                c.runtime._apply(
+                    [Unicast(c.runtime.my_id, MessageType.REVIEW_FLAG, {"label": "D1"})]
+                )  # type: ignore[arg-type]
             assert "no streaming packet for unicast" in caplog.text
         finally:
             await c.runtime.stop()
@@ -281,3 +293,279 @@ def test_runtime_thread_with_queues() -> None:
         thread.stop()
     assert not thread.is_alive
     net.put(Shutdown())  # 已停止：不會有人處理，也不會出錯
+
+
+def test_four_private_deals_then_drawing_on_runtime() -> None:
+    """Run real runtimes and check the first display of each private deal."""
+    from pretend2paint.common.types import Role
+
+    async def scenario():
+        clients = make_clients(4)
+        host, *guests = clients
+        for client in clients:
+            await client.runtime.start()
+        try:
+            await host.runtime.handle_command(CreateRoom("First demo", "Host"))
+            await host.wait_for(lambda event: isinstance(event, RoomEntered))
+            for i, guest in enumerate(guests):
+                await guest.runtime.handle_command(
+                    EnterRoom(f"Guest{i}", address=f"{LOCALHOST}:{host.port}")
+                )
+                await guest.wait_for(lambda event: isinstance(event, RoomEntered))
+            for client in clients:
+                await client.wait_view(lambda view: len(view.players) == 4)
+            await host.runtime.handle_command(UpdateConfig({"phase_seconds": {"deal": 1}}))
+            await host.wait_view(lambda view: view.settings["phase_seconds"]["deal"] == 1)
+            await host.runtime.handle_command(StartGame())
+            await asyncio.gather(
+                *(client.wait_view(lambda v: v.phase is Phase.DEAL) for client in clients)
+            )
+            views = await asyncio.gather(
+                *(
+                    client.wait_view(lambda v: v.my_role is not None, timeout=2)
+                    for client in clients
+                )
+            )
+            spies = [view for view in views if view.my_role is Role.SPY]
+            answers = {view.my_text for view in views if view.my_role is Role.CIVILIAN}
+            assert len(spies) == 1 and len(answers) == 1
+            assert spies[0].my_text and spies[0].my_text not in answers
+            for client in clients:
+                drawing = await client.wait_view(lambda v: v.phase is Phase.DRAWING)
+                assert drawing.waiting == (drawing.my_role is Role.SPY)
+                deals = [
+                    event.view
+                    for event in client.events
+                    if isinstance(event, ViewChanged)
+                    and event.view.phase is Phase.DEAL
+                    and event.view.my_role is not None
+                ]
+                assert len(deals) == 1
+        finally:
+            for client in clients:
+                await client.runtime.stop()
+
+    asyncio.run(scenario())
+
+
+# Only these synthetic, public fixtures may enter the pre-reveal gallery in this test.
+def sample_drawing(n):
+    return Drawing((Stroke("#123456", 0.1, ((n / 12, 0.25), (0.8, 0.6))),))
+
+
+async def open_match(clients, rounds=1):
+    host, *peers = clients
+    for c in clients:
+        await c.runtime.start()
+    await host.runtime.handle_command(CreateRoom("acceptance", "host"))
+    await host.wait_view(lambda v: v.is_owner)
+    for i, client in enumerate(peers):
+        await client.runtime.handle_command(
+            EnterRoom(f"p{i + 1}", address=f"{LOCALHOST}:{host.port}")
+        )
+    for client in clients:
+        await client.wait_view(lambda v: len(v.players) == len(clients))
+    durations = dict.fromkeys(("deal", "drawing", "spy_action", "reveal"), 1)
+    durations.update(voting=5, spy_guess=5)
+    await host.runtime.handle_command(UpdateConfig({"rounds": rounds, "phase_seconds": durations}))
+    await host.wait_view(lambda v: v.settings["phase_seconds"]["drawing"] == 1)
+    await host.runtime.handle_command(StartGame())
+
+
+async def draw_until_spy(clients, attempt):
+    for c in clients:
+        await c.wait_view(lambda v: v.phase is Phase.DRAWING and v.attempt_id == attempt)
+    civilians = [c for c in clients if c.last_view().my_role is Role.CIVILIAN]
+    (spy,) = [c for c in clients if c.last_view().my_role is Role.SPY]
+    assert len(civilians) == len(clients) - 1
+    assert all(screen_for(c.last_view(), True) is Screen.DRAWING for c in civilians)
+    assert screen_for(spy.last_view(), True) is Screen.WAITING
+    for c in civilians:
+        await c.runtime.handle_command(SubmitDrawing(sample_drawing(11)))
+        await c.runtime.handle_command(SubmitDrawing(sample_drawing(clients.index(c))))
+    await spy.wait_view(lambda v: v.phase is Phase.SPY_ACTION and v.reference is not None)
+    assert spy.last_view().reference in {sample_drawing(clients.index(c)) for c in civilians}
+    assert screen_for(spy.last_view(), True) is Screen.SPY_DRAWING
+    assert all(c.last_view().reference is None for c in civilians)
+    await spy.runtime.handle_command(SubmitDrawing(sample_drawing(clients.index(spy))))
+    return civilians, spy
+
+
+@pytest.mark.parametrize("size", [4, 7, 10])
+def test_localhost_fixture_game_to_ranking(size, monkeypatch):
+    clients = make_clients(size)
+    fixtures = {sample_drawing(i) for i in range(size)}
+    monkeypatch.setattr(
+        GameServer, "_gallery_permitted", lambda server: set(server._drawings.values()) == fixtures
+    )
+
+    async def scenario():
+        host = clients[0]
+        try:
+            rounds = 2 if size == 4 else 1
+            await open_match(clients, rounds)
+            results = Counter()
+            private_deliveries = []
+            for c in clients:
+                manager = c.runtime._room.manager
+                manager.register_handler(
+                    PacketType.ROUND_RESULT,
+                    lambda sender, data, pid=c.runtime.my_id: results.update(
+                        [(pid, data["attempt_id"])]
+                    ),
+                )
+                for kind in (PacketType.GALLERY, PacketType.SPY_GALLERY, PacketType.SPY_REFERENCE):
+                    manager.register_handler(
+                        kind,
+                        lambda sender, data, pid=c.runtime.my_id, kind=kind: (
+                            private_deliveries.append((pid, kind, data))
+                        ),
+                    )
+            for attempt in range(1, rounds + 1):
+                civilians, spy = await draw_until_spy(clients, attempt)
+                for c in civilians:
+                    v = await c.wait_view(
+                        lambda v: v.phase is Phase.VOTING and v.vote_state is VoteState.OPEN
+                    )
+                    assert len(v.gallery) == size and v.reveal is None
+                    by_picture = {item.drawing: item.label for item in v.gallery}
+                    assert len(by_picture) == size
+                    assert set(v.vote_options) == set(by_picture.values()) - {
+                        by_picture[sample_drawing(clients.index(c))],
+                        v.safe_label,
+                    }
+                assert spy.last_view().gallery == ()
+                for c in civilians:
+                    by_picture = {item.drawing: item.label for item in c.last_view().gallery}
+                    if attempt == 1:
+                        target = by_picture[sample_drawing(clients.index(spy))]
+                    else:
+                        target = next(
+                            (
+                                opt
+                                for opt in sorted(c.last_view().vote_options)
+                                if opt != by_picture[sample_drawing(clients.index(spy))]
+                            ),
+                            None,
+                        )
+                    await c.runtime.handle_command(CastVote(target))
+                if attempt == 1:
+                    await spy.wait_view(lambda v: v.must_guess and len(v.gallery) == size)
+                    assert not any(c.last_view().must_guess for c in civilians)
+                    await spy.runtime.handle_command(GuessWord(civilians[0].last_view().my_text))
+                for c in clients:
+                    v = await c.wait_view(
+                        lambda v, attempt=attempt: v.reveal is not None and v.attempt_id == attempt
+                    )
+                    assert v.snapshot_round == attempt and len(v.reveal.items) == size
+                    assert sum(item.votes for item in v.reveal.items) > 0
+                    assert v.reveal.outcome == ("caught" if attempt == 1 else "escaped")
+                    assert v.reveal.guess_correct is (True if attempt == 1 else None)
+                    assert v.reveal.spy == spy.runtime.my_id
+                    assert screen_for(v, True) is Screen.RESULT
+                packets = [
+                    (pid, kind, p)
+                    for pid, kind, p in private_deliveries
+                    if p["attempt_id"] == attempt
+                ]
+                spy_id = spy.runtime.my_id
+                assert [pid for pid, kind, p in packets if kind == PacketType.SPY_REFERENCE] == [
+                    spy_id
+                ]
+                assert [pid for pid, kind, p in packets if kind == PacketType.SPY_GALLERY] == (
+                    [spy_id] if attempt == 1 else []
+                )
+                assert sorted(
+                    pid for pid, kind, p in packets if kind == PacketType.GALLERY
+                ) == sorted(c.runtime.my_id for c in civilians)
+                assert all(
+                    set(p) == {"match_id", "attempt_id", "drawing"}
+                    for _, kind, p in packets
+                    if kind == PacketType.SPY_REFERENCE
+                )
+                assert all(
+                    set(item) == {"label", "drawing"}
+                    for _, _, p in packets
+                    for item in p.get("items", [])
+                )
+                assert all(results[c.runtime.my_id, attempt] == 1 for c in clients)
+                if attempt != rounds:
+                    await host.wait_view(lambda v: v.can_next_round)
+                    await host.runtime.handle_command(NextRound())
+            for c in clients:
+                v = await c.wait_view(lambda v: v.game_over == "finished")
+                assert len(v.ranking) == size
+                assert v.ranking == tuple(rules.rank_with_ties({p.id: p.score for p in v.players}))
+                assert v.ranking == host.last_view().ranking
+            server = host.runtime._room.server
+            assert server._state.progress.attempts_settled == rounds
+            assert sum(server._state.spy_history.values()) == rounds
+        finally:
+            for c in reversed(clients):
+                await c.runtime.stop()
+
+    asyncio.run(scenario())
+
+
+def test_localhost_unapproved_gallery_stays_private_and_disconnect_voids():
+    async def scenario():
+        clients = make_clients(4)
+        try:
+            await open_match(clients)
+            await draw_until_spy(clients, 1)
+            await asyncio.sleep(3.2)
+            server = clients[0].runtime._room.server
+            assert server._timer is None and len(server._drawings) == 4
+            for c in clients:
+                assert c.last_view().gallery == () and c.last_view().reveal is None
+            await clients[-1].runtime.handle_command(LeaveRoom())
+            for c in clients[:-1]:
+                v = await c.wait_view(lambda v: v.game_over == "not_enough_players")
+                assert v.reveal is None and v.last_round.status == "void_disconnect"
+                assert set(v.last_round.total_delta.values()) == {0}
+                assert v.snapshot_round == 0 and len(v.ranking) == 3
+        finally:
+            for c in reversed(clients):
+                await c.runtime.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_host_left_preserves_only_the_last_committed_snapshot(committed, monkeypatch):
+    async def scenario():
+        clients = make_clients(4)
+        host, *others = clients
+        try:
+            await open_match(clients, 2)
+            if committed:
+                civilians, spy = await draw_until_spy(clients, 1)
+                allowed = {sample_drawing(i) for i in range(len(clients))}
+                monkeypatch.setattr(
+                    host.runtime._room.server,
+                    "_gallery_permitted",
+                    lambda: set(host.runtime._room.server._drawings.values()) == allowed,
+                )
+                for c in civilians:
+                    await c.wait_view(lambda v: v.gallery)
+                    await c.runtime.handle_command(CastVote(None))
+                await spy.wait_view(lambda v: v.must_guess)
+                await spy.runtime.handle_command(GuessWord("wrong fixture"))
+                for c in clients:
+                    await c.wait_view(lambda v: v.last_round and v.reveal)
+            else:
+                await host.wait_view(lambda v: v.phase is Phase.DRAWING)
+            snapshots = [c.last_view().ranking for c in others]
+            await host.runtime.handle_command(LeaveRoom())
+            for c, previous in zip(others, snapshots, strict=True):
+                v = await c.wait_view(lambda v: v.game_over == "host_left")
+                assert v.snapshot_round == (1 if committed else None)
+                assert v.ranking == previous
+                assert bool(v.ranking) == committed
+                report = round_result_model(v)
+                assert report.ranking_title != "最終排名"
+        finally:
+            for c in reversed(clients):
+                await c.runtime.stop()
+
+    asyncio.run(scenario())

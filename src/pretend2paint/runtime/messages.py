@@ -3,9 +3,7 @@
 core 只認 `MessageType`，streaming 只認 `PacketType`，runtime 在中間轉換。
 **新增遊戲訊息時只要在這裡加一列**（送出、接收各一個），其他程式不用動。
 
-目前只接了 core 與 streaming 欄位已經對齊的訊息（大廳、階段同步）。
-其餘訊息（DEAL_WORD、CANVAS_SNAPSHOT、VOTE…）要等 streaming 依 core/DESIGN.md 第 7 節
-補齊封包後再加；在那之前 runtime 會記 error log 並丟掉，不會讓程式掛掉。
+本地整合已接上畫作、匿名投票、猜詞、回合結果與終局封包。
 """
 
 from collections.abc import Callable, Mapping
@@ -35,6 +33,14 @@ def _round_state_in(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 UNICAST_SENDERS: dict[MessageType, UnicastSender] = {
+    MessageType.CANVAS_SNAPSHOT: lambda m, to, p: m.send_canvas_snapshot([to], **p),
+    MessageType.VOTE: lambda m, to, p: m.send_vote([to], **p),
+    MessageType.SPY_GUESS: lambda m, to, p: m.send_spy_guess([to], **p),
+    MessageType.NEXT_ROUND: lambda m, to, p: m.send_next_round([to], **p),
+    MessageType.GALLERY: lambda m, to, p: m.send_gallery([to], **p),
+    MessageType.SPY_GALLERY: lambda m, to, p: m.send_spy_gallery([to], **p),
+    MessageType.SPY_REFERENCE: lambda m, to, p: m.send_spy_reference([to], **p),
+    MessageType.DEAL_WORD: lambda m, to, p: m.send_deal_word([to], **p),
     MessageType.JOIN_ROOM: lambda m, to, p: m.send_join_room([to], p["nickname"]),
     MessageType.UPDATE_CONFIG: lambda m, to, p: m.send_update_config([to], dict(p["settings"])),
     MessageType.START_GAME: lambda m, to, p: m.send_start_game([to]),
@@ -42,6 +48,9 @@ UNICAST_SENDERS: dict[MessageType, UnicastSender] = {
 """core 的單播訊息 → streaming 送出方法。"""
 
 BROADCAST_SENDERS: dict[MessageType, BroadcastSender] = {
+    MessageType.ROUND_RESULT: lambda m, p: m.broadcast_round_result(**p),
+    MessageType.VOTE_RESULT: lambda m, p: m.broadcast_vote_result(**p),
+    MessageType.GAME_OVER: lambda m, p: m.broadcast_game_over(**p),
     MessageType.ROOM_STATE: lambda m, p: m.broadcast_room_state(
         p["owner"], p["accepting"], [dict(x) for x in p["players"]], dict(p["settings"])
     ),
@@ -50,6 +59,17 @@ BROADCAST_SENDERS: dict[MessageType, BroadcastSender] = {
 """core 的廣播訊息 → streaming 廣播方法。"""
 
 INBOUND: dict[PacketType, tuple[MessageType, InboundParser]] = {
+    PacketType.CANVAS_SNAPSHOT: (MessageType.CANVAS_SNAPSHOT, _same),
+    PacketType.VOTE: (MessageType.VOTE, _same),
+    PacketType.SPY_GUESS: (MessageType.SPY_GUESS, _same),
+    PacketType.NEXT_ROUND: (MessageType.NEXT_ROUND, _same),
+    PacketType.GALLERY: (MessageType.GALLERY, _same),
+    PacketType.SPY_GALLERY: (MessageType.SPY_GALLERY, _same),
+    PacketType.SPY_REFERENCE: (MessageType.SPY_REFERENCE, _same),
+    PacketType.ROUND_RESULT: (MessageType.ROUND_RESULT, _same),
+    PacketType.VOTE_RESULT: (MessageType.VOTE_RESULT, _same),
+    PacketType.GAME_OVER: (MessageType.GAME_OVER, _same),
+    PacketType.DEAL_WORD: (MessageType.DEAL_WORD, _same),
     PacketType.JOIN_ROOM: (MessageType.JOIN_ROOM, _same),
     PacketType.UPDATE_CONFIG: (MessageType.UPDATE_CONFIG, _same),
     PacketType.START_GAME: (MessageType.START_GAME, _same),

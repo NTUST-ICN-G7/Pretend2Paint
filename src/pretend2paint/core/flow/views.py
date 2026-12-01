@@ -75,6 +75,9 @@ class RevealInfo:
     answer: str
     hint: str
     items: tuple[RevealItem, ...]
+    outcome: str | None = None
+    spy_guess: str | None = None
+    guess_correct: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
