@@ -277,6 +277,30 @@ class StreamManager:
         payload = {"match_id": match_id, "attempt_id": attempt_id, "text": text}
         self._send_to(PacketType.SPY_GUESS, _with_req(payload, req), target_peers)
 
+    def send_action_result(
+        self,
+        target_peers: Iterable[PlayerId],
+        *,
+        req: int,
+        action: str,
+        accepted: bool,
+        reason: str | None = None,
+        attempt_id: int | None = None,
+    ) -> None:
+        """房主 → 送出操作的人：操作回執（DESIGN.md 7.3，待核准）。只允許一個對象。
+
+        ``accepted=True`` 時 ``reason`` 必須是 ``None``；被拒絕時 ``reason`` 是 Core 的
+        RejectReason 值。大廳的操作 ``attempt_id`` 為 ``None``。
+        """
+        payload = {
+            "req": req,
+            "action": action,
+            "accepted": accepted,
+            "reason": reason,
+            "attempt_id": attempt_id,
+        }
+        self._send_to(PacketType.ACTION_RESULT, payload, target_peers, single=True)
+
     # ------------------------------------------------------------------ 送出（廣播）
     def broadcast_room_state(
         self,

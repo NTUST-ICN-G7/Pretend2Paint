@@ -108,6 +108,7 @@ class TestEncodeDecode(unittest.TestCase):
                 "VOTE_RESULT": 0x12,
                 "SPY_GALLERY": 0x13,
                 "GAME_OVER": 0x14,
+                "ACTION_RESULT": 0x15,
             },
             {member.name: member.value for member in PacketType},
         )
@@ -741,6 +742,7 @@ class TestGamePacketReceive(unittest.TestCase):
             PacketType.ROOM_STATE,
             PacketType.UPDATE_CONFIG,
             PacketType.START_GAME,
+            PacketType.ACTION_RESULT,  # 自己的欄位與驗證，見 test_action_result.py
         }
         self.assertEqual(new, set(self.VALID))
 

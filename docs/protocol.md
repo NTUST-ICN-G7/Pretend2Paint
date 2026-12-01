@@ -45,6 +45,7 @@ streaming 的程式允許 `ROOM_STATE`、`ROUND_STATE_SYNC`、`ROUND_RESULT`、`
 | `0x12` | `VOTE_RESULT` † | 房主 → 所有人 | 廣播 | `{"status": "spy_escaped"｜"spy_caught"｜"tie"}`：只公開狀態，不含誰投給誰；沒有有效票時也送 `tie` |
 | `0x13` | `SPY_GALLERY` † | 房主 → 間諜 | **單播，一次一人** | `{"items": [{"label": str, "drawing": object}]}`，**不含作者** |
 | `0x14` | `GAME_OVER` | 房主 → 所有人 | 廣播 | `{"reason": "finished"｜"host_left"｜"not_enough_players", "ranking": list}`（沒有 `match_id`／`attempt_id`） |
+| `0x15` | `ACTION_RESULT` | 房主 → 送出者 | **單播，一次一人** | `{req: int, action: str, accepted: bool, reason: str｜null, attempt_id: int｜null}`：操作回執（待核准，DESIGN.md 7.3）。接受時 `reason` 必為 `null`，被拒絕時是非空的 Core `RejectReason` 值；大廳的操作 `attempt_id` 為 `null`；**沒有** `match_id` |
 
 大廳封包沿用 Core #22／#23 的欄位並只傳公開設定。`UPDATE_CONFIG` 可帶 `rounds: int`、`phase_seconds: {階段名稱: 秒數}`。`ROOM_STATE.settings` 另可帶 `min_players: int`、`max_players: int`。StreamManager 會核對房間公告中的 owner 與實際傳送者。Core 仍須依選定房間的 server_id 確認來源、檢查操作權限，以及處理暱稱重複與人數規則。
 
@@ -109,7 +110,7 @@ streaming 的程式允許 `ROOM_STATE`、`ROUND_STATE_SYNC`、`ROUND_RESULT`、`
 
 1. ~~`DRAW_STROKE` 要不要用~~：已淘汰（core 不使用）。
 2. ~~**畫作大小**~~：已確認。`drawing` 是筆畫物件（`strokes`），在 Core 的 `drawing_codec` 上限（每張 500 筆畫、5000 點）下，10 張的 `GALLERY` 最壞約 2.9 MB（Core B 實測 2,940,569 bytes；`tests/streaming/test_core_contract.py` 用最長的浮點數表示法量到約 2.84 MB），在 4 MiB 上限內，維持單一封包。大小測試在超過上限的 75% 時會失敗，提醒重新評估拆包（例如 Core 提高畫作上限時）。
-3. **`ACTION_RESULT`**：Core 提案（DESIGN.md 7.3，`{req, action, accepted, reason, attempt_id}`，房主單播給送出者），待 Streaming 同意、組長確認（#11 Q-12），**尚未實作**。`protocol_version` 與選填的 `req` 已實作（見上方）。
+3. **`ACTION_RESULT`**：已依 DESIGN.md 7.3 實作，欄位與語意依 Core B 在 #49 的回覆定案：`req` 是每個可信 sender × 房間連線從 1 遞增的正整數（不可為 bool）；重送相同 `req` 要回同一份回執、不重做副作用；比已接受的 `req` 舊的回覆不能覆蓋它；玩家只處理目前房主、對應 pending 操作與 attempt 的回執。這些去重與語意判斷都是 Core 的工作，streaming 只驗證型別。`reason` 的值是 Core 的 `RejectReason.value`（streaming 只檢查是非空字串，因為 `RejectReason` 在 core，streaming 不能 import）。
 4. **`GAME_OVER` 與投票欄位**：`VOTE_RESULT.status`、`GAME_OVER.reason`、`GALLERY.options` 已依 Core B（#37）收緊。尚未決定：(a) `GAME_OVER` 要不要帶 `match_id`／`attempt_id`（Core B 建議 Demo 沿用現有欄位，之後若要支援同一連線接續多場再統一新增）；(b) `GAME_OVER.ranking` 每一項的格式（Core 的 `ranking` 是 `(PlayerId, 分數, 名次)`，目前 streaming 只檢查是陣列）。
 5. 房間發現與 server_id 由 P2P、Core 與 UI 確認。開房者本機收發可由 StreamManager 的 `local_peer_id` 啟用，組裝端應只安排一次本機傳遞。
 6. 投票識別碼、下一局與操作回執，以及作廢和一般結算的公開範圍，見 #11、#14、#17。
