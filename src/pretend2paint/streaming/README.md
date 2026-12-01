@@ -99,6 +99,7 @@ manager.send_vote([host_id], "D3", match_id="m1", attempt_id=1)
 | `send_spy_gallery(target_peers, items, *, match_id, attempt_id)` † | 房主 → 間諜 | 未違規的畫作，`items` 同上。**只能一個對象** |
 | `send_vote(target_peers, label, *, match_id, attempt_id, req=None)` †‡ | 玩家 → 房主 | 投給匿名編號 `label`；`None` = 棄票 |
 | `send_spy_guess(target_peers, text, *, match_id, attempt_id, req=None)` †‡ | 間諜 → 房主 | 猜答案 |
+| `send_action_result(target_peers, *, req, action, accepted, reason=None, attempt_id=None)` | 房主 → 送出者 | 操作回執（DESIGN.md 7.3，#49 Q-12 定案）。**只能一個對象**；`accepted=True` 時 `reason` 必須是 `None`，被拒絕時是非空字串（Core 的 `RejectReason.value`）；大廳操作的 `attempt_id` 固定 `None`。`req` 的去重、對應 pending 操作由 Core 負責 |
 | ~~`send_draw_stroke(target_peers, stroke_data)`~~ | — | **已淘汰**（core 不再使用），仍可送出 |
 | ~~`send_spy_selection(target_peers, index)`~~ | — | **已淘汰**（參考圖改由房主自動抽選），仍可送出 |
 
@@ -151,6 +152,6 @@ class ConnectionPool(Protocol):
 - 單一封包上限為 4 MiB。在 core 的畫作上限（每張 500 筆畫、5000 點）下，10 張畫的 `GALLERY` 最壞約 2.9 MB，仍放得進單一封包。
 
 ## 尚未完成
-- [ ] `ACTION_RESULT`：Core 提案（DESIGN.md 7.3），待 Streaming 同意與組長確認（#11 Q-12），目前**沒有**。`protocol_version` 與選填的 `req` 已實作。
+- [ ] `ACTION_RESULT` 已實作（DESIGN.md 7.3，依 #49 Q-12 定案）；`req` 的產生、去重與 `RejectReason` 由 Core 負責。Core A 要把 `req` 接上送出方法、處理 pending 狀態與版本比對（見 #49）。
 - [ ] `GAME_OVER` 是否也要帶 `match_id`／`attempt_id`，以及 `ranking` 每一項的格式，待 Core 確認（目前只檢查 `ranking` 是陣列）。
 - [ ] Core／啟動層確認房主本機收發由哪一層接線，P2P／UI 確認房間發現方式。

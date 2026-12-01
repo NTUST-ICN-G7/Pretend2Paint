@@ -20,7 +20,7 @@
 - 測試：`tests/streaming/`
 
 ## 已知待處理（見 `docs/protocol.md` 待決問題）
-- `ACTION_RESULT`：Core 提案，待 Streaming 同意與組長確認（#11 Q-12），尚未實作。`protocol_version` 與選填的 `req` 已實作。
+- `ACTION_RESULT` 已實作（DESIGN.md 7.3，依 #49 Q-12 定案）；`req` 的產生、去重與 `RejectReason` 由 Core 負責。
 - `GAME_OVER` 是否帶 `match_id`／`attempt_id`、`ranking` 每一項的格式（Core 確認）。
 - `GALLERY` 單包大小：10 張最壞約 2.9 MB，在 4 MiB 內；大小測試超過 75% 會失敗，Core 提高畫作上限時要重新評估拆包。
 - 房主自己也是玩家：送給自己 / 廣播的本機直送由 `local_peer_id` 處理，組裝端只能安排一次本機傳遞。
