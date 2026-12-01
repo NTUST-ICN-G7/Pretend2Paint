@@ -5,9 +5,10 @@ from typing import Any
 
 import pytest
 
-from pretend2paint.common.types import Phase
+from pretend2paint.common.types import Drawing, Phase
 from pretend2paint.core.flow import (
     CastVote,
+    Effect,
     GameOver,
     GameOverReason,
     JoinRoom,
@@ -17,6 +18,7 @@ from pretend2paint.core.flow import (
     PlayerEngine,
     RejectReason,
     StartGame,
+    SubmitDrawing,
     Unicast,
     UpdateConfig,
     ViewChanged,
@@ -63,6 +65,80 @@ def errors_of(effects: list[Any]) -> tuple[str, ...]:
     (changed,) = effects
     assert isinstance(changed, ViewChanged)
     return changed.view.errors
+
+
+def test_canvas_receipt_updates_only_the_latest_pending_submission() -> None:
+    engine = PlayerEngine("p1", SERVER)
+    engine.handle(room_state())
+
+    def enter_drawing(attempt: int) -> None:
+        engine.handle(round_state(attempt_id=attempt))
+        engine.handle(
+            MessageReceived(
+                SERVER,
+                MessageType.DEAL_WORD,
+                {"match_id": "m1", "attempt_id": attempt, "role": "civilian", "text": "cat"},
+            )
+        )
+        engine.handle(round_state(attempt_id=attempt, phase="drawing"))
+
+    def submit(req: int, attempt: int) -> None:
+        assert engine.handle(SubmitDrawing(Drawing())) == [
+            Unicast(
+                SERVER,
+                MessageType.CANVAS_SNAPSHOT,
+                {"drawing": {"strokes": []}, "match_id": "m1", "attempt_id": attempt, "req": req},
+            )
+        ]
+
+    def result(req: int, *, sender: str = SERVER, **fields: Any) -> list[Effect]:
+        return engine.handle(
+            MessageReceived(
+                sender,
+                MessageType.ACTION_RESULT,
+                {
+                    "action": "canvas_snapshot",
+                    "req": req,
+                    "attempt_id": 1,
+                    "accepted": True,
+                    "reason": None,
+                    **fields,
+                },
+            )
+        )
+
+    enter_drawing(1)
+    assert not result(1)  # No pending operation.
+    submit(1, 1)
+    assert not engine.view().my_submitted
+    assert not result(1, sender="other-player")
+    assert not result(1, action="vote")
+    assert not result(1, attempt_id=2)
+    assert not result(1, accepted=False, reason="unknown_reason")
+    assert not result(True)
+    assert not result(2)
+    assert result(1) == [ViewChanged(engine.view())]
+    assert engine.view().my_submitted
+    assert not result(1)
+
+    submit(2, 1)
+    submit(3, 1)
+    assert not result(2)
+    assert errors_of(result(3, accepted=False, reason="bad_payload"))
+    accepted = engine.view()
+    assert accepted.my_submitted
+    assert not result(3)
+    assert engine.view() is accepted
+
+    submit(4, 1)
+    engine.handle(round_state(phase="spy_action"))
+    assert not result(4)
+    enter_drawing(2)
+    submit(5, 2)
+    assert not result(5)  # Req matches the pending operation, but the attempt differs.
+    assert not engine.view().my_submitted
+    assert result(5, attempt_id=2) == [ViewChanged(engine.view())]
+    assert engine.view().my_submitted
 
 
 # ---- 單元：UI 操作 → 訊息 ----

@@ -32,6 +32,7 @@ from pretend2paint.core.flow import (
     Unicast,
     UpdateConfig,
     ViewChanged,
+    drawing_to_payload,
 )
 from pretend2paint.core.flow.server import GameServer
 from pretend2paint.core.flow.views import VoteState
@@ -353,7 +354,7 @@ def sample_drawing(n):
     return Drawing((Stroke("#123456", 0.1, ((n / 12, 0.25), (0.8, 0.6))),))
 
 
-async def open_match(clients, rounds=1):
+async def open_match(clients, rounds=1, *, drawing_seconds=1):
     host, *peers = clients
     for c in clients:
         await c.runtime.start()
@@ -365,11 +366,73 @@ async def open_match(clients, rounds=1):
         )
     for client in clients:
         await client.wait_view(lambda v: len(v.players) == len(clients))
-    durations = dict.fromkeys(("deal", "drawing", "spy_action", "reveal"), 1)
-    durations.update(voting=5, spy_guess=5)
+    durations = dict.fromkeys(("deal", "spy_action", "reveal"), 1)
+    durations.update(drawing=drawing_seconds, voting=5, spy_guess=5)
     await host.runtime.handle_command(UpdateConfig({"rounds": rounds, "phase_seconds": durations}))
-    await host.wait_view(lambda v: v.settings["phase_seconds"]["drawing"] == 1)
+    await host.wait_view(lambda v: v.settings["phase_seconds"]["drawing"] == drawing_seconds)
     await host.runtime.handle_command(StartGame())
+
+
+def test_localhost_canvas_receipts_unicast_retry_and_host_loopback() -> None:
+    async def scenario() -> None:
+        host, *guests = clients = make_clients(4)
+        try:
+            await open_match(clients, drawing_seconds=15)
+            for c in clients:
+                await c.wait_view(lambda v: v.phase is Phase.DRAWING)
+            assert host.last_view().my_role is Role.CIVILIAN
+            guest = next(c for c in guests if c.last_view().my_role is Role.CIVILIAN)
+            host_id = host.runtime.my_id
+            guest_id = guest.runtime.my_id
+            receipts = {c: [] for c in clients}
+            for c in clients:
+                c.runtime._room.manager.register_handler(
+                    PacketType.ACTION_RESULT,
+                    lambda sender, payload, c=c: receipts[c].append((sender, payload)),
+                )
+
+            original = sample_drawing(1)
+            await host.runtime.handle_command(SubmitDrawing(sample_drawing(0)))
+            await guest.runtime.handle_command(SubmitDrawing(original))
+            for c in (host, guest):
+                await c.wait_view(lambda v: v.my_submitted)
+
+            server = host.runtime._room.server
+            match_id = server.debug_snapshot()["match_id"]
+            stored = server._drawings[guest_id]
+            guest.runtime._room.manager.send_canvas_snapshot(
+                [host_id],
+                drawing_to_payload(sample_drawing(2)),
+                match_id=match_id,
+                attempt_id=1,
+                req=1,
+            )
+            invalid = Drawing((Stroke("invalid", 0.1, ((0.2, 0.3),)),))
+            for c in (host, guest):
+                await c.runtime.handle_command(SubmitDrawing(invalid))
+                assert (await c.wait_view(lambda v: v.errors)).my_submitted
+
+            first = dict(req=1, action="canvas_snapshot", accepted=True, reason=None, attempt_id=1)
+            rejected = {**first, "req": 2, "accepted": False, "reason": "bad_payload"}
+            assert receipts[host] == [(host_id, first), (host_id, rejected)]
+            assert receipts[guest] == [(host_id, first), (host_id, first), (host_id, rejected)]
+            assert all(not receipts[c] for c in guests if c is not guest)
+            assert server._drawings[guest_id] is stored and stored == original
+            assert server._drawings[host_id] == sample_drawing(0)
+            for c in (host, guest):
+                assert (
+                    sum(
+                        isinstance(event, ViewChanged) and event.view.my_submitted
+                        for event in c.events
+                    )
+                    == 2
+                )
+                assert not any(isinstance(event, AppError) for event in c.events)
+        finally:
+            for c in reversed(clients):
+                await c.runtime.stop()
+
+    asyncio.run(scenario())
 
 
 async def draw_until_spy(clients, attempt):

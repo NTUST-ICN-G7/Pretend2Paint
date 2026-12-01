@@ -18,6 +18,7 @@ from pretend2paint.core.flow.effects import (
     Effect,
     GameOver,
     GameOverReason,
+    RejectReason,
     Unicast,
     ViewChanged,
 )
@@ -71,6 +72,7 @@ class PlayerEngine:
         self._view = PlayerView()
         self._join_sent = False
         self._req = 0
+        self._pending_canvas_req: int | None = None
         self._match_id: str | None = None
         self._retired_matches: set[str] = set()
         """換到新的 match 之後，舊的 match_id 放這裡，之後再收到一律丟掉。"""
@@ -127,8 +129,10 @@ class PlayerEngine:
 
     # ------------------------------------------------------------------ UI 操作
 
-    def _action(self, kind, **payload):
+    def _action(self, kind: MessageType, **payload: Any) -> list[Effect]:
         self._req += 1
+        if kind is MessageType.CANVAS_SNAPSHOT:
+            self._pending_canvas_req = self._req
         return [
             self._send(
                 kind,
@@ -198,9 +202,30 @@ class PlayerEngine:
                 return self._on_room_state(msg.payload)
             if msg.message_type is MessageType.ROUND_STATE_SYNC:
                 return self._on_round_state(msg.payload)
+            if msg.message_type is MessageType.ACTION_RESULT:
+                return self._on_canvas_result(msg.payload)
             return self._on_play(msg.message_type, msg.payload)
         except KeyError, TypeError, ValueError:
             return []  # payload 格式錯：丟掉，不改畫面
+
+    def _on_canvas_result(self, payload: Mapping[str, Any]) -> list[Effect]:
+        if (
+            payload["action"] != MessageType.CANVAS_SNAPSHOT.value
+            or _require(payload["req"], int) != self._pending_canvas_req
+            or _require(payload["attempt_id"], int) != self._view.attempt_id
+        ):
+            return []
+        accepted = _require(payload["accepted"], bool)
+        reason = payload["reason"]
+        if accepted and reason is not None:
+            return []
+        if not accepted:
+            reason = RejectReason(reason)
+
+        self._pending_canvas_req = None
+        if accepted:
+            return self._update(my_submitted=True)
+        return self._ui_error(f"畫作提交被拒絕（{reason}）")
 
     def _on_play(self, kind, p):
         v = self._view
@@ -363,6 +388,7 @@ class PlayerEngine:
         if new_match and self._match_id is not None:
             self._retired_matches.add(self._match_id)
         self._match_id = match_id
+        self._pending_canvas_req = None
         return self._update(
             my_role=None if new_round else self._view.my_role,
             my_text=None if new_round else self._view.my_text,
@@ -399,6 +425,7 @@ class PlayerEngine:
     def _on_peer_left(self, player: PlayerId) -> list[Effect]:
         if player != self._server:
             return []  # 其他人斷線由伺服器通知
+        self._pending_canvas_req = None
         reason = GameOverReason.HOST_LEFT
         return [*self._update(game_over=reason.value, can_start=False), GameOver(reason)]
 

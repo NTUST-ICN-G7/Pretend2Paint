@@ -6,6 +6,7 @@
 隔離整合使用 v6 候選結算。公開前的兩種畫廊預設關閉。
 """
 
+import logging
 import random
 import unicodedata
 from typing import Any
@@ -40,6 +41,7 @@ from pretend2paint.core.part_b import choose_spy as choose_weighted_spy
 from pretend2paint.core.rules import demo
 
 MAX_NICKNAME_LENGTH = 16
+logger = logging.getLogger(__name__)
 
 
 class GameServer:
@@ -56,6 +58,7 @@ class GameServer:
     ) -> None:
         self._protocol_version = protocol_version
         self._last_req: dict[PlayerId, int] = {}
+        self._canvas_receipts: dict[PlayerId, dict[str, Any]] = {}
         self._owner = owner_id
         self._rng = rng
         self._words = words
@@ -118,20 +121,28 @@ class GameServer:
             return self._on_update_config(msg)
         if kind is MessageType.START_GAME:
             return self._on_start(msg)
+        if kind is MessageType.CANVAS_SNAPSHOT:
+            return self._on_canvas_snapshot(msg)
         if self._state is not None and not self._ended:
-            if (
-                msg.payload.get("match_id") != self._match_id
-                or type(msg.payload.get("attempt_id")) is not int
-                or msg.payload["attempt_id"] != self._attempt_id
-            ):
+            if not self._is_current_attempt(msg):
                 return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale attempt")]
             req = msg.payload.get("req")
             if req is not None:
                 if type(req) is not int or req <= self._last_req.get(msg.sender, 0):
                     return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale request")]
                 self._last_req[msg.sender] = req
+                self._canvas_receipts.pop(msg.sender, None)
             return self._action(msg)
         return [_reject(msg, RejectReason.WRONG_PHASE)]
+
+    def _is_current_attempt(self, msg: MessageReceived) -> bool:
+        attempt = msg.payload.get("attempt_id")
+        return (
+            self._match_id is not None
+            and msg.payload.get("match_id") == self._match_id
+            and type(attempt) is int
+            and attempt == self._attempt_id
+        )
 
     # ------------------------------------------------------------------ 大廳
 
@@ -193,6 +204,7 @@ class GameServer:
         self._state = self._state.begin_attempt(players)
         self._attempt_id = self._state.progress.current_attempt_id
         self._round_no = self._state.progress.completed_rounds + 1
+        self._canvas_receipts.clear()
         self._drawings = {}
         self._ballots = {}
         self._spy = choose_weighted_spy(
@@ -303,21 +315,45 @@ class GameServer:
             self._ids, voter=voter, spy=self._spy, reference_drawing=self._safe
         )
 
+    def _on_canvas_snapshot(self, msg: MessageReceived) -> list[Effect]:
+        pid, payload = msg.sender, msg.payload
+        req = payload.get("req")
+        last_req = self._last_req.get(pid, 0)
+        if not self._is_current_attempt(msg) or type(req) is not int or req < 1 or req < last_req:
+            logger.debug("drop canvas snapshot from %s: invalid or stale request", pid)
+            return []
+        if req == last_req:
+            receipt = self._canvas_receipts.get(pid)
+            return [Unicast(pid, MessageType.ACTION_RESULT, receipt)] if receipt else []
+
+        reason = self._submit_drawing(msg)
+        receipt = {
+            "req": req,
+            "action": MessageType.CANVAS_SNAPSHOT.value,
+            "accepted": reason is None,
+            "reason": reason.value if reason is not None else None,
+            "attempt_id": self._attempt_id,
+        }
+        self._last_req[pid] = req
+        self._canvas_receipts[pid] = receipt
+        return [Unicast(pid, MessageType.ACTION_RESULT, receipt)]
+
+    def _submit_drawing(self, msg: MessageReceived) -> RejectReason | None:
+        pid = msg.sender
+        if (
+            self._ended
+            or self._timer is None
+            or self._phase is not (Phase.SPY_ACTION if pid == self._spy else Phase.DRAWING)
+        ):
+            return RejectReason.WRONG_PHASE
+        try:
+            self._drawings[pid] = drawing_from_payload(msg.payload.get("drawing"))
+        except PayloadError:
+            return RejectReason.BAD_PAYLOAD
+        return None
+
     def _action(self, msg: MessageReceived) -> list[Effect]:
         kind, pid, payload = msg.message_type, msg.sender, msg.payload
-        if (
-            kind is MessageType.CANVAS_SNAPSHOT
-            and self._timer
-            and (
-                (self._phase is Phase.DRAWING and pid != self._spy)
-                or (self._phase is Phase.SPY_ACTION and pid == self._spy)
-            )
-        ):
-            try:
-                self._drawings[pid] = drawing_from_payload(payload.get("drawing"))
-            except PayloadError as err:
-                return [_reject(msg, RejectReason.BAD_PAYLOAD, str(err))]
-            return []
         if kind is MessageType.VOTE and self._phase is Phase.VOTING and pid != self._spy:
             if pid in self._ballots or "label" not in payload:
                 return [_reject(msg, RejectReason.BAD_PAYLOAD)]
@@ -439,6 +475,8 @@ class GameServer:
             return [self._room_state()]
         if self._state is None:
             return []
+        self._last_req.pop(player, None)
+        self._canvas_receipts.pop(player, None)
         effects = []
         if self._state.players:
             result = demo.settle_void_disconnect(state=self._state, **self._identity())

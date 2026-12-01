@@ -4,7 +4,7 @@ from random import Random
 
 import pytest
 
-from pretend2paint.common.types import Drawing, Phase
+from pretend2paint.common.types import Drawing, Phase, Stroke
 from pretend2paint.core import rules
 from pretend2paint.core.flow import (
     Broadcast,
@@ -13,7 +13,10 @@ from pretend2paint.core.flow import (
     MessageType,
     PeerLeft,
     Rejected,
+    RejectReason,
     TimerFired,
+    Unicast,
+    drawing_to_payload,
 )
 
 
@@ -74,31 +77,74 @@ def test_disconnect_before_commit_voids_once_and_retries_same_display_round(phas
     submit(server, "host", MessageType.NEXT_ROUND)
     assert server._round_no == 1 and server._attempt_id == 2 and server._card.answer != old_word
     for bad in (1, True):
-        assert isinstance(
-            submit(
-                server, "host", MessageType.CANVAS_SNAPSHOT, attempt_id=bad, drawing={"strokes": []}
-            )[0],
-            Rejected,
+        assert (
+            submit(server, "host", MessageType.CANVAS_SNAPSHOT, attempt_id=bad, req=1, drawing={})
+            == []
         )
     assert (
         not server._drawings and server._state.spy_history == {} and server._state.scores["b"] == 0
     )
 
 
-def test_locked_vote_duplicate_snapshot_postcommit_leave_and_timeout(monkeypatch):
+def test_canvas_receipts_are_scoped_to_sender_and_current_attempt(monkeypatch):
     server = sample_server(monkeypatch)
     tick(server)
     spy = server._spy
-    civilians = [pid for pid in server._players if pid != spy]
-    pid = civilians[0]
-    empty = {"strokes": []}
-    assert isinstance(submit(server, spy, MessageType.CANVAS_SNAPSHOT, drawing=empty)[0], Rejected)
-    assert isinstance(submit(server, pid, MessageType.CANVAS_SNAPSHOT, drawing=None)[0], Rejected)
-    assert submit(server, pid, MessageType.CANVAS_SNAPSHOT, drawing=empty, req=2) == []
-    for stale in (2, 1, True):
-        assert isinstance(
-            submit(server, pid, MessageType.CANVAS_SNAPSHOT, drawing=empty, req=stale)[0], Rejected
+    pid = next(pid for pid in server._players if pid != spy)
+    kind = MessageType.CANVAS_SNAPSHOT
+    drawing = Drawing((Stroke("#123456", 0.1, ((0.2, 0.3),)),))
+    encoded = drawing_to_payload(drawing)
+
+    (not_joined,) = submit(server, "outsider", kind, drawing=encoded, req=2, player_id=pid)
+    assert isinstance(not_joined, Rejected) and not_joined.reason is RejectReason.NOT_JOINED
+    for invalid in (None, 0, -1, True, "2"):
+        assert submit(server, pid, kind, drawing=encoded, req=invalid) == []
+    assert submit(server, pid, kind, drawing=encoded) == []
+    assert submit(server, pid, kind, drawing=encoded, req=99, match_id="older") == []
+    assert submit(server, pid, kind, drawing=encoded, req=99, attempt_id=0) == []
+    assert server._drawings == {}
+
+    def receipt(sender, req, reason=None):
+        return Unicast(
+            sender,
+            MessageType.ACTION_RESULT,
+            {
+                "req": req,
+                "action": kind.value,
+                "accepted": reason is None,
+                "reason": reason,
+                "attempt_id": 1,
+            },
         )
+
+    assert submit(server, spy, kind, drawing=encoded, req=2) == [
+        receipt(spy, 2, RejectReason.WRONG_PHASE.value)
+    ]
+    assert submit(server, pid, kind, drawing=encoded, req=2) == [receipt(pid, 2)]
+    stored = server._drawings[pid]
+    assert stored == drawing
+    assert submit(server, pid, kind, drawing={"strokes": []}, req=2) == [receipt(pid, 2)]
+    assert server._drawings[pid] is stored
+    bad = receipt(pid, 3, RejectReason.BAD_PAYLOAD.value)
+    assert submit(server, pid, kind, drawing=None, req=3) == [bad]
+    assert submit(server, pid, kind, drawing=encoded, req=3) == [bad]
+    assert submit(server, pid, kind, drawing=encoded, req=2) == []
+    assert server._drawings == {pid: drawing}
+
+    tick(server)
+    assert submit(server, pid, kind, drawing=encoded, req=3) == [bad]
+    assert submit(server, pid, kind, drawing=encoded, req=4) == [
+        receipt(pid, 4, RejectReason.WRONG_PHASE.value)
+    ]
+    assert server._drawings[pid] is stored
+    assert submit(server, spy, kind, drawing=encoded, req=3) == [receipt(spy, 3)]
+
+
+def test_locked_vote_postcommit_leave_and_timeout(monkeypatch):
+    server = sample_server(monkeypatch)
+    tick(server)
+    spy = server._spy
+    pid = next(pid for pid in server._players if pid != spy)
     tick(server)
     assert set(server._drawings.values()) == {Drawing()}
     tick(server)

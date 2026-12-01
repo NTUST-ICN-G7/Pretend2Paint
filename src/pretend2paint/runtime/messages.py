@@ -34,6 +34,7 @@ def _round_state_in(payload: dict[str, Any]) -> dict[str, Any]:
 
 UNICAST_SENDERS: dict[MessageType, UnicastSender] = {
     MessageType.CANVAS_SNAPSHOT: lambda m, to, p: m.send_canvas_snapshot([to], **p),
+    MessageType.ACTION_RESULT: lambda m, to, p: m.send_action_result([to], **p),
     MessageType.VOTE: lambda m, to, p: m.send_vote([to], **p),
     MessageType.SPY_GUESS: lambda m, to, p: m.send_spy_guess([to], **p),
     MessageType.NEXT_ROUND: lambda m, to, p: m.send_next_round([to], **p),
@@ -60,6 +61,7 @@ BROADCAST_SENDERS: dict[MessageType, BroadcastSender] = {
 
 INBOUND: dict[PacketType, tuple[MessageType, InboundParser]] = {
     PacketType.CANVAS_SNAPSHOT: (MessageType.CANVAS_SNAPSHOT, _same),
+    PacketType.ACTION_RESULT: (MessageType.ACTION_RESULT, _same),
     PacketType.VOTE: (MessageType.VOTE, _same),
     PacketType.SPY_GUESS: (MessageType.SPY_GUESS, _same),
     PacketType.NEXT_ROUND: (MessageType.NEXT_ROUND, _same),
