@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 
 from .config import ScoreRules
-from .moderation import ReviewResolution
+from .foundation import _players
+from .moderation import ModerationLedger, ReviewResolution, _validate_ledger
 from .rules import RoundOutcome, score_round
 from .types import DrawingId, PlayerId, RoundStatus, RuleError
 
@@ -30,9 +32,33 @@ class RoundProgress:
             or not 1 <= self.target_rounds <= 100
             or not 0 <= self.completed_rounds <= self.attempts_settled <= self.attempts_started
             or self.attempts_started - self.attempts_settled > 1
+            or (
+                self.completed_rounds == self.target_rounds
+                and self.attempts_started != self.attempts_settled
+            )
             or self.completed_rounds > self.target_rounds
         ):
             raise RuleError("Invalid RoundProgress counters")
+
+    @property
+    def finished(self) -> bool:
+        """Whether the target number of scored rounds has been reached."""
+        return self.completed_rounds == self.target_rounds
+
+    def finish_attempt(self, *, attempt_id: int, scored: bool) -> RoundProgress:
+        """Close exactly the current open attempt on this committed timeline."""
+        if (
+            type(attempt_id) is not int
+            or attempt_id != self.current_attempt_id
+            or type(scored) is not bool
+            or self.attempts_started != self.attempts_settled + 1
+        ):
+            raise RuleError("No matching open attempt")
+        return replace(
+            self,
+            attempts_settled=self.attempts_settled + 1,
+            completed_rounds=self.completed_rounds + int(scored),
+        )
 
     def begin_attempt(self) -> RoundProgress:
         if (
@@ -57,6 +83,68 @@ class RoundSettlement:
     removed_players: frozenset[PlayerId]
     progress: RoundProgress
     spy_history: Mapping[PlayerId, int]
+    ledger: ModerationLedger | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("normal_delta", "disciplinary_delta", "total_delta", "spy_history"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+        object.__setattr__(self, "removed_players", frozenset(self.removed_players))
+        if self.ledger is not None:
+            object.__setattr__(
+                self,
+                "ledger",
+                ModerationLedger(
+                    MappingProxyType(dict(self.ledger.authors)),
+                    MappingProxyType(dict(self.ledger.reviewers)),
+                ),
+            )
+
+
+def settle_void_disconnect(
+    *,
+    progress: RoundProgress,
+    players: Sequence[PlayerId],
+    spy_history: Mapping[PlayerId, int],
+    ledger: ModerationLedger,
+    attempt_id: int | None = None,
+) -> RoundSettlement:
+    """Close a pre-commit disconnect using only previously committed records.
+
+    Core A authenticates the event and checks match identity before calling.
+    Pass the event's attempt_id when available. Use the pre-removal roster.
+    """
+    if not isinstance(progress, RoundProgress):
+        raise RuleError("Expected committed round progress")
+    next_progress = progress.finish_attempt(
+        attempt_id=progress.current_attempt_id if attempt_id is None else attempt_id, scored=False
+    )
+    people = _players(players)
+    if not isinstance(spy_history, Mapping) or any(
+        not isinstance(pid, str) or not pid.strip() or type(count) is not int or count < 0
+        for pid, count in spy_history.items()
+    ):
+        raise RuleError("Invalid committed spy history")
+    # The ledger may retain historical records for players who have already left.
+    if not isinstance(ledger, ModerationLedger) or not all(
+        isinstance(records, Mapping) for records in (ledger.authors, ledger.reviewers)
+    ):
+        raise RuleError("Expected a committed ledger")
+    recorded = set(ledger.authors) | set(ledger.reviewers)
+    if any(not isinstance(pid, str) or not pid.strip() for pid in recorded):
+        raise RuleError("Invalid committed ledger player ID")
+    _validate_ledger(ledger, tuple(recorded))
+    zeros = dict.fromkeys(people, 0)
+    return RoundSettlement(
+        RoundStatus.VOID_DISCONNECT,
+        progress.current_attempt_id,
+        zeros,
+        zeros,
+        zeros,
+        frozenset(),
+        next_progress,
+        spy_history,
+        ledger,
+    )
 
 
 def settle_round(
@@ -125,10 +213,8 @@ def settle_round(
         history = dict(spy_history)
         history[spy] = history.get(spy, 0) + 1
     total = {p: normal[p] + review.penalty_delta[p] for p in players}
-    next_progress = replace(
-        progress,
-        attempts_settled=progress.attempts_settled + 1,
-        completed_rounds=progress.completed_rounds + int(not is_void),
+    next_progress = progress.finish_attempt(
+        attempt_id=progress.current_attempt_id, scored=not is_void
     )
     return RoundSettlement(
         status,
@@ -139,4 +225,5 @@ def settle_round(
         review.removed_players,
         next_progress,
         history,
+        review.ledger,
     )

@@ -317,7 +317,7 @@ As a Core developer, I want reproducible and isolated rule tests so that integra
 
 ### Q-01～Q-12：A 的建議與待確認事項
 
-以下收錄 A 的回覆；不是組長核准或已實作的契約。Q-12 仍須 Streaming/UI 協議；其他候選玩法仍受 ADR0008 核准限制。
+以下收錄 A 的回覆；不是組長核准或已實作的契約。Q-12 欄位已有 A、B 與 Streaming 的技術意見，仍待組長確認及各端實作；其他候選玩法仍受 ADR0008 核准限制。
 
 | ID | A 的建議 |
 | --- | --- |
@@ -332,9 +332,9 @@ As a Core developer, I want reproducible and isolated rule tests so that integra
 | Q-09 | 同意：A 呼叫 `review_round` 之前先比對 `plan.attempt_id == 目前 attempt`；B 檢查內部一致性；`settle_round` 和 `progress` 比對 |
 | Q-10 | 只公開真的存在的資料：答案、間諜、已定稿的畫。還沒定稿的畫標成「未產生」，不補白紙；參考圖沒選出就是 `None`；沒有票數。不偽造資料 |
 | Q-11 | 「只結算一次」用 `settled_attempt` 判斷，只擋重複結算；REVEAL 計時器和 `NEXT_ROUND` 照 `TimerId`／階段驗證，不受影響。我會寫「作廢後的合法 REVEAL timer 仍會推進」測試 |
-| Q-12 | 建議新增單播 `ACTION_RESULT {attempt_id, action, accepted, reason}`（S → P）。UI 送出後先顯示「送出中」，收到 `accepted=True` 才把 `vote_state` 改成 VOTED／ABSTAINED；被拒絕就回到 OPEN 並顯示原因。交畫、檢舉、猜詞也共用。**這是新封包，需要 Streaming 同意** |
+| Q-12 | 建議新增單播 `ACTION_RESULT {req, action, accepted, reason, attempt_id}`（S → P）。UI 送出後先顯示「送出中」，收到 `accepted=True` 才把 `vote_state` 改成 VOTED／ABSTAINED；被拒絕就回到 OPEN 並顯示原因。交畫、檢舉、猜詞也共用。**此為 DESIGN §7.3 提案；#48 只有選填 req，沒有回執封包。** |
 
-B 的技術補充（提案）：Q-12 使用每次操作獨立 `action_id` 關聯回執；大廳沒有 attempt 時建議明確表示 null，作用域、重播與重複回執語意待 Core/Streaming/UI 確認。不修改正式封包契約。Q-06 的新 match 切換也須排除已退休 match 的重播。Q-03 不直接改變既有 WordBank API，待設定邊界契約確認。
+B 的技術補充（提案）：Q-12 依 DESIGN §7.3 與 #49，以可信 sender 在本次房間連線內從 1 遞增的 `req` 關聯回執。大廳 attempt_id=null。相同 req 重送已快取回執，更舊的 req 忽略；UI 只處理當前房主、對應操作與局次的回執。不修改正式封包契約。Q-06 的新 match 切換也須排除已退休 match 的重播。Q-03 不直接改變既有 WordBank API，待設定邊界契約確認。
 
 ### 建議實作與追蹤
 
