@@ -5,6 +5,7 @@ import logging
 import struct
 import sys
 from enum import IntEnum
+from typing import Final
 
 from pretend2paint.common.types import Phase, Role
 
@@ -13,6 +14,13 @@ logger = logging.getLogger(__name__)
 HEADER_SIZE = 7  # 2 (Magic) + 1 (Type) + 4 (Length)
 MAX_PAYLOAD_SIZE = 4 * 1024 * 1024
 """payload 長度上限（bytes）。超過的 header 一律視為壞資料。"""
+
+STREAM_PROTOCOL_VERSION: Final = 1
+"""遊戲協定版本（DESIGN.md 7.3：同版本才能組房）。
+
+不是 p2p 的 ``PROTOCOL_VERSION``（那是 p2p 自己的訊息格式版本）。每次**不相容**地修改封包
+就加 1；``JOIN_ROOM`` 與 ``ROOM_STATE`` 由 StreamManager 自動帶上，比對版本由 Core 負責。
+"""
 
 
 class PacketType(IntEnum):
@@ -120,6 +128,34 @@ GAME_PACKET_TYPES = frozenset(
 )
 """由 ``_game_packet_error`` 檢查的類型（含 GAME_OVER，它沒有場次編號）。"""
 
+REQ_TYPES = frozenset(
+    {
+        PacketType.JOIN_ROOM,
+        PacketType.UPDATE_CONFIG,
+        PacketType.START_GAME,
+        PacketType.NEXT_ROUND,
+        PacketType.CANVAS_SNAPSHOT,
+        PacketType.REVIEW_FLAG,
+        PacketType.VOTE,
+        PacketType.SPY_GUESS,
+    }
+)
+"""玩家 → 伺服器的操作封包：可以帶選填的操作編號 ``req``（DESIGN.md 7.3，提案）。"""
+
+LOBBY_OPTIONAL_FIELDS: dict[int, dict[str, type]] = {
+    PacketType.JOIN_ROOM: {"protocol_version": int, "req": int},
+    PacketType.ROOM_STATE: {"protocol_version": int},
+    PacketType.UPDATE_CONFIG: {"req": int},
+    PacketType.START_GAME: {"req": int},
+}
+"""大廳封包允許的選填欄位（其餘多出的欄位一律丟棄）。"""
+
+VOTE_RESULT_STATUSES = ("spy_escaped", "spy_caught", "tie")
+"""``VOTE_RESULT.status`` 的合法值（Core B，#37）；沒有有效票時也送 ``tie``。"""
+
+GAME_OVER_REASONS = ("finished", "host_left", "not_enough_players")
+"""``GAME_OVER.reason`` 的合法值（``core.flow.effects.GameOverReason``）。"""
+
 ANONYMOUS_TYPES = frozenset(
     {
         PacketType.SPY_REFERENCE,
@@ -147,10 +183,8 @@ def _settings_error(settings: object, *, announcement: bool) -> str | None:
     if any(type(settings[k]) is not int for k in settings.keys() & public_ints):
         return "lobby counts must be integers"
     timers = settings.get("phase_seconds", {})
-    # Core #22 can advertise the proposed review timer before common.Phase gains REVIEW.
     if not isinstance(timers, dict) or any(
-        name not in {*Phase, "review"} or not _is_number(seconds)
-        for name, seconds in timers.items()
+        name not in Phase or not _is_number(seconds) for name, seconds in timers.items()
     ):
         return "invalid phase_seconds"
     return None
@@ -210,6 +244,22 @@ def _gallery_items_error(items: object) -> str | None:
             or not _is_drawing(item["drawing"])
         ):
             return "gallery items require only label and drawing"
+    labels = [item["label"] for item in items]
+    if len(set(labels)) != len(labels):
+        return "gallery labels must be unique"
+    return None
+
+
+def _gallery_options_error(options: object, items: list) -> str | None:
+    """``options`` = 收件者可以投的匿名編號（Core B，#37）：不重複的字串，且都在 ``items`` 裡。"""
+    if (
+        not isinstance(options, list)
+        or any(type(label) is not str for label in options)
+        or len(set(options)) != len(options)
+    ):
+        return "options must be an array of unique strings"
+    if not set(options) <= {item["label"] for item in items}:
+        return "options must be labels of gallery items"
     return None
 
 
@@ -246,15 +296,18 @@ def _game_packet_error(packet_type: int, payload: dict) -> str | None:
         case PacketType.GALLERY:
             if payload["safe_label"] is not None and type(payload["safe_label"]) is not str:
                 return "safe_label must be a string or null"
-            if not isinstance(payload["options"], list):
-                return "options must be an array"
-            return _gallery_items_error(payload["items"])
+            if error := _gallery_items_error(payload["items"]):
+                return error
+            return _gallery_options_error(payload["options"], payload["items"])
         case PacketType.SPY_GALLERY:
             return _gallery_items_error(payload["items"])
         case PacketType.VOTE_RESULT:
-            return None if type(payload["status"]) is str else "status must be a string"
+            if payload["status"] not in VOTE_RESULT_STATUSES:
+                return "unknown vote result status"
         case PacketType.GAME_OVER:
-            if type(payload["reason"]) is not str or not isinstance(payload["ranking"], list):
+            if payload["reason"] not in GAME_OVER_REASONS or not isinstance(
+                payload["ranking"], list
+            ):
                 return "invalid game over"
     return None
 
@@ -336,6 +389,11 @@ def payload_error(packet_type: int, payload: dict) -> str | None:
     if missing:
         return f"missing fields {missing}"
 
+    if packet_type in REQ_TYPES and "req" in payload:
+        req = payload["req"]
+        if type(req) is not int or req < 1:
+            return "req must be a positive integer"
+
     if packet_type == PacketType.ROUND_RESULT:
         return _round_result_error(payload)
 
@@ -349,8 +407,11 @@ def payload_error(packet_type: int, payload: dict) -> str | None:
         PacketType.START_GAME,
         PacketType.UPDATE_CONFIG,
     ):
-        if payload.keys() != set(REQUIRED_FIELDS[packet_type]):
+        optional = LOBBY_OPTIONAL_FIELDS.get(packet_type, {})
+        if payload.keys() - set(REQUIRED_FIELDS[packet_type]) - optional.keys():
             return "unknown lobby payload fields"
+        if any(type(payload[key]) is not kind for key, kind in optional.items() if key in payload):
+            return "optional lobby fields must be integers"
         if packet_type == PacketType.JOIN_ROOM and not isinstance(payload["nickname"], str):
             return "nickname must be a string"
         if packet_type == PacketType.ROOM_STATE:

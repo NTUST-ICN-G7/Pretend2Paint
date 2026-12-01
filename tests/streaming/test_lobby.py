@@ -6,12 +6,13 @@ from unittest.mock import Mock
 import pytest
 
 from pretend2paint.p2p import ConnectionPool, PeerNotConnectedError
+from pretend2paint.streaming import STREAM_PROTOCOL_VERSION, StreamManager, StreamPacket
 from pretend2paint.streaming import PacketType as T
-from pretend2paint.streaming import StreamManager, StreamPacket
 
 PLAYERS = [{"id": "host", "nickname": "房主"}]
 SETTINGS = {"rounds": 5, "phase_seconds": {"deal": 5, "review": 5.0}}
-ROOM = {"owner": "host", "accepting": True, "players": PLAYERS, "settings": SETTINGS}
+VERSION = {"protocol_version": STREAM_PROTOCOL_VERSION}
+ROOM = {"owner": "host", "accepting": True, "players": PLAYERS, "settings": SETTINGS} | VERSION
 GAME = {"match_id": "m", "attempt_id": 1}
 DEAL = GAME | {"text": "水果", "role": "spy"}
 ROUND = {
@@ -160,7 +161,7 @@ def test_lobby_over_tcp_and_local_delivery():
                 await pool.connect("127.0.0.1", pools[0].listen_port)
             for pid, manager in zip(ids, managers, strict=True):
                 manager.send_join_room(["host"], pid)
-                assert await inbox[0].get() == (T.JOIN_ROOM, pid, {"nickname": pid})
+                assert await inbox[0].get() == (T.JOIN_ROOM, pid, {"nickname": pid} | VERSION)
             roster = [{"id": pid, "nickname": pid} for pid in ids]
             host.send_update_config(["host"], SETTINGS)
             assert await inbox[0].get() == (T.UPDATE_CONFIG, "host", {"settings": SETTINGS})
