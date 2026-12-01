@@ -1,4 +1,9 @@
-# Core 共用設計文件 v5.4.1（A＋B）
+# Core 共用設計文件 v6（A＋B）demo 版
+
+> **v6 變更（組內決議，專注能玩、能 demo）**：**暫緩審查與檢舉、違規處罰、記點出局、參考圖作廢（VOID_REFERENCE）**：12/2 Demo 與期末交付**預設不啟用**；試玩後若寫字反覆影響結果，再由團隊決定是否恢復（B 的 #29 完整模型與測試保留）。
+> 不接線（程式與封包可保留，不呼叫、不送出）：第 1 節第 8～11 條、4.5 審查 API、`ModerationLedger`／`ReviewPlan`／`review_round`、`REVIEW_ITEM`／`REVIEW_FLAG`、`FlagDrawing`、`TimerKind.REVIEW_ITEM`、`PlayerView` 的審查欄位。
+> **協定不變**：`ROUND_RESULT` 照 main（#39）送齊所有欄位，`violations` 恆為 `[]`、`drawings[].flagged` 恆為 `false`、作廢的 `void_reason` 恆為 `"disconnect"`（第 7.1 節）。公開前畫作的收件規則見第 2.4 節。
+> 階段改為：`DEAL → DRAWING → SPY_ACTION → VOTING → SPY_GUESS → REVEAL → ROUND_END`。防寫字作弊改為口頭規則（game-rules 第 0 節、第 8 節）。
 
 > v5.4.1 變更（#14 B 的審查）：第 1 節第 17 條改指向 7.1 的作廢欄位；7.1 補「受處分玩家」的公開範圍；7.3 補協定版本（同版本才能組房）、回執綁定範圍、同一 `req` 不重複套用。
 
@@ -31,28 +36,25 @@
 | 1 | 伺服器 | 開房者的裝置執行**自動遊戲伺服器**（權威，保管所有秘密）。開房者本人**也是玩家** |
 | 2 | 人數 | **4～10 人**，全部參加。N＝本局參與人數（含間諜） |
 | 3 | 角色 | 每局自動抽 **1 位間諜**（加權隨機 1/(1+s)²，s＝已完成回合中當過間諜的次數），其餘為一般玩家 |
-| 4 | 名字 | 每人自己設暱稱；大廳、結算、公開時顯示暱稱；審查和投票時只顯示畫作編號 D1、D2… |
+| 4 | 名字 | 每人自己設暱稱；大廳、結算、公開時顯示暱稱；投票和猜詞時只顯示畫作編號 D1、D2… |
 | 5 | 出題 | 一般玩家拿到答案，間諜只拿到提示（都是**單播**） |
 | 6 | 畫圖 | 一般玩家同時各畫 30 秒。可按鈕交、可重複交（以最後一次為準），時間到自動上傳；伺服器多等 2 秒寬限；沒交＝白紙 |
 | 7 | 間諜行動 | 伺服器**自動**隨機抽 1 張一般玩家的畫，私下給間諜參考；間諜畫 30 秒 |
-| 8 | 審查 | 所有畫作（含間諜的）以隨機順序**逐張**給**一般玩家**看，每張 5 秒；可以檢舉「畫裡有可辨認的文字」；預設不檢舉。**間諜看不到、不能審查** |
-| 9 | 審查額度與門檻 | 每位一般玩家每局最多檢舉 `ceil((N−3)/2)` 張（4～5 人：1、6～7 人：2、8～9 人：3、10 人：4）；同一張圖 ≥ `ceil(2(N−1)/3)` 票檢舉＝違規 |
-| 10 | 違規處罰 | 作者第 1 次違規 −15；第 2 次違規在該局結算後**踢出**。檢舉者連續 3 次檢舉失敗 −3，第 4 次再 −6 並暫停下一次審查權（照 B v1.2） |
-| 11 | 參考圖違規 | 間諜拿到的那張參考圖被判違規 → **本局作廢**（VOID）：跳過投票與猜詞、正常分 0、處罰照算、不算完成回合 |
+| 8～11 | ~~審查、額度、處罰、參考圖違規~~ | **v6 移除**。保留編號，避免其他文件引用的條號錯位 |
 | 12 | 投票 | 只有一般玩家能投（匿名投畫作編號）；不能投自己、不能投清白畫（被參考的那張）；看不到即時票數；只認第一張有效票。**棄票**：按「棄票」鍵＝送出棄票並鎖定（之後不能再投）；時間到沒投＝棄票。兩者計票結果相同 |
 | 13 | 投票結果 | 間諜唯一最高票 → **被抓，要猜**；間諜的畫和其他畫並列最高 → **平票，要猜**；**沒有任何有效票 → 算平票，要猜**；最高票（唯一或並列）都不是間諜的畫 → **間諜逃脫**（與 `ui/README.md` 一致） |
-| 14 | 猜詞 | 正規化（NFKC、去空白、小寫）後等於答案或別名才算對；逾時＝猜錯；間諜猜詞時只看得到**沒被判違規**的畫 |
-| 15 | 公開 | 結果鎖定後，所有畫作（含違規的）、作者、答案、間諜公開給所有人 |
-| 16 | 回合 | 分數畫面（ROUND_END）沒有倒數，**開房者按「下一局」**才開始下一局（作廢局的「繼續」也是）。完成 **5** 回合結束（作廢局不算）；demo 可設 2。顯示的回合編號在每局開始時固定（＝已完成回合＋1），作廢補局沿用同一個編號 |
-| 17 | 斷線 | 以**結算提交點**為界（第 11 節）：**提交前**任一玩家斷線 → 本局作廢（VOID_DISCONNECT）：只公開第 7.1 節的作廢欄位（不公開答案、提示、間諜、作者）、完全不計分（含本局審查處罰）、不算完成回合；**提交後**（REVEAL、ROUND_END）斷線 → 本局結果照算，下一局開始前移除該玩家。人數 < 4 → 遊戲結束。開房者（伺服器）斷線 → 遊戲結束。不重連；遊戲中不能加入 |
-| 18 | 最終排名 | 只列遊戲結束時仍在場的玩家；被踢出或中途離開的人顯示在「已離開」清單（保留歷史分數），不參與名次與冠軍 |
+| 14 | 猜詞 | 正規化（NFKC、去空白、小寫）後等於答案或別名才算對；逾時＝猜錯；間諜猜詞時看得到**所有畫**（只有編號） |
+| 15 | 公開 | 結果鎖定後，所有畫作、作者、答案、間諜、得票數公開給所有人 |
+| 16 | 回合 | 分數畫面（ROUND_END）沒有倒數，**開房者按「下一局」**才開始下一局（斷線作廢局也是）。完成 **5** 回合結束（作廢局不算）；demo 可設 2。顯示的回合編號在每局開始時固定（＝已完成回合＋1），作廢補局沿用同一個編號 |
+| 17 | 斷線 | 以**結算提交點**為界（第 11 節）：**提交前**任一玩家斷線 → 本局作廢（VOID_DISCONNECT）：只公開第 7.1 節的作廢欄位（不公開答案、提示、間諜、作者）、不計分、不算完成回合；**提交後**（REVEAL、ROUND_END）斷線 → 本局結果照算，下一局開始前移除該玩家。人數 < 4 → 遊戲結束。開房者（伺服器）斷線 → 遊戲結束。不重連；遊戲中不能加入 |
+| 18 | 最終排名 | 只列遊戲結束時仍在場的玩家；中途離開的人顯示在「已離開」清單（保留歷史分數），不參與名次與冠軍 |
 
 ### 核准狀態
 
 | 狀態 | 規則編號 |
 | :--- | :--- |
 | ✅ 已核准 | 1（ADR 0007，組長授權放在 PR #5）、5、14 的基本部分（間諜被抓要猜詞） |
-| ⏳ A/B 暫定，待組長核准 | 2、3（加權）、4、6（重複交與寬限）、7（自動參考圖）、8～11（審查、處罰、參考圖作廢）、12～13（匿名投票、棄票、平票）、15～18 |
+| ⏳ A/B 暫定，待組長核准 | 2、3（加權）、4、6（重複交與寬限）、7（自動參考圖）、12～13（匿名投票、棄票、平票）、15～18 |
 
 **實作規則：** 已核准的直接做；暫定的可以先寫程式，但**數值與行為相關的測試等核准後才合併**（B 已同意此順序）。核准後把整列改成 ✅。
 
@@ -65,10 +67,9 @@
 | 間諜唯一最高票、猜錯 / 逾時 | −3 | base＋3 | 0 |
 | 平票（含沒有有效票）、猜對 | +1 | base | 0 |
 | 平票（含沒有有效票）、猜錯 / 逾時 | 0 | base | 0 |
-| VOID_REFERENCE（參考圖違規） | 0 | 0 | 0（處罰照算） |
-| VOID_DISCONNECT（有人斷線） | 0 | 0 | 0（處罰也不算） |
+| VOID_DISCONNECT（有人斷線） | 0 | 0 | 0 |
 
-審查處罰另外加在正常分之後。同分同名次。**係數是暫定值**，試玩後調整（見第 10 節）。
+同分同名次（1、1、3）。**係數是暫定值**，試玩後調整（見第 10 節）。
 
 ---
 
@@ -87,29 +88,28 @@
 
 - 分層：`ui | runtime → core → streaming → p2p → common`；core 不做 I/O。
 - **開房者的 UI 只能看 `PlayerView`**，不能看伺服器的秘密。
-- **開房者沒有特權捷徑。** 開房者的所有操作（包括 `StartGame`、`UpdateConfig`、交畫、檢舉、投票、猜詞）都由他的 `PlayerEngine` 產生 `Unicast(to=伺服器)`，runtime 在本機轉成 `PacketReceived(sender=開房者)` 交給 `GameServer`，**和遠端玩家走同一套驗證**。反方向（伺服器 → 開房者）也一樣在本機轉交。
+- **開房者沒有特權捷徑。** 開房者的所有操作（包括 `StartGame`、`UpdateConfig`、`NextRound`、交畫、投票、猜詞）都由他的 `PlayerEngine` 產生 `Unicast(to=伺服器)`，runtime 在本機轉成 `PacketReceived(sender=開房者)` 交給 `GameServer`，**和遠端玩家走同一套驗證**。反方向（伺服器 → 開房者）也一樣在本機轉交。
 - 開房者電腦收到的網路封包依**方向**分派：「P → S」類型交給 `GameServer`，「S → P」類型交給 `PlayerEngine`（第 7 節表格有方向欄）。
 - 每場遊戲開始時伺服器產生隨機 `match_id`，**所有遊戲中封包都帶 `match_id` 和 `attempt_id`**，不符就丟掉，避免舊場次、舊局的封包被接受。
 
 ### 2.1 一局的階段
 
 ```text
-LOBBY ─開始(4～10人)─► DEAL ─► DRAWING ─► SPY_ACTION ─► REVIEW ─┬─ 參考圖違規 ─────────────────────────► REVEAL(VOID_REFERENCE)
-                                                                  └─► VOTING ─┬─ 逃脫（最高票都不是間諜）──► REVEAL
-                                                                              └─ 被抓 / 平票（含無票）─► SPY_GUESS ─► REVEAL
+LOBBY ─開始(4～10人)─► DEAL ─► DRAWING ─► SPY_ACTION ─► VOTING ─┬─ 逃脫（最高票都不是間諜）──► REVEAL
+                                                                 └─ 被抓 / 平票（含無票）─► SPY_GUESS ─► REVEAL
 REVEAL(10 秒) ─► ROUND_END ─┬─ 完成 5 回合 或 人數 < 4 ─► 遊戲結束
                             └─ 開房者按「下一局」(NEXT_ROUND) ─► DEAL（新 attempt）
 提交點之前（DEAL～SPY_GUESS）有人斷線 ─► REVEAL(VOID_DISCONNECT) ─► ROUND_END
 提交點之後（REVEAL、ROUND_END）有人斷線 ─► 本局照常結束，下一局前移除該玩家（第 11 節）
 ```
 
-`common/types.py` 的 `Phase` 需更新為：`LOBBY、DEAL、DRAWING、SPY_ACTION、REVIEW、VOTING、SPY_GUESS、REVEAL、ROUND_END`（小寫值，由 team leader 修改）。
+`common/types.py` 的 `Phase` 目前含 `REVIEW`（#15 已合併）。v6 **不再進入 REVIEW**；是否從 `Phase` 移除由 team leader 決定（移除前 core 一律跳過它，UI／Streaming 不應依賴它）。
 
 ### 2.2 預設秒數（`GameConfig.phase_seconds`，可改）
 
-| DEAL | DRAWING | SPY_ACTION | REVIEW | VOTING | SPY_GUESS | REVEAL | ROUND_END |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| 5 | 30 | 30 | **每張 5** | 30 | 30 | 10 | 10 |
+| DEAL | DRAWING | SPY_ACTION | VOTING | SPY_GUESS | REVEAL | ROUND_END |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 5 | 30 | 30 | 30 | 30 | 10 | 不倒數（等開房者） |
 
 DRAWING、SPY_ACTION 另加 `submit_grace_seconds = 2`。
 
@@ -125,16 +125,34 @@ DRAWING、SPY_ACTION 另加 `submit_grace_seconds = 2`。
 | DEAL | 答案 | 提示 | 單播 |
 | DRAWING | 只有自己的畫 | 等待畫面 | — |
 | SPY_ACTION | 等待畫面 | 1 張參考圖（不知道作者） | 單播給間諜 |
-| REVIEW | 逐張看所有畫（D# 編號，無作者） | 等待畫面 | 逐一單播給一般玩家 |
 | VOTING | 全部畫（D# 編號）＋清白標記；看不到票數 | 等待畫面 | 逐一單播給一般玩家 |
-| SPY_GUESS | 等待畫面 | 沒被判違規的畫 | 單播給間諜 |
-| REVEAL | 全部公開：作者、間諜、答案、違規、票數 | 同左 | 廣播 |
+| SPY_GUESS | 等待畫面 | 所有畫（D# 編號，無作者） | 單播給間諜 |
+| REVEAL | 全部公開：作者、間諜、答案、票數 | 同左 | 廣播 |
 
 機密規則分三類（ADR 0008，部分取代 ADR 0005）：
 
-1. **提交前，只能單播給本人**：答案、提示、角色。作者對應、別人的角色、選票、檢舉只存在伺服器。
-2. **提交前的畫作例外（限定接收者、不含作者、不可廣播）**：`SPY_REFERENCE`→間諜；`REVIEW_ITEM`、`GALLERY`→逐一單播給一般玩家；`SPY_GALLERY`→間諜。
-3. **提交後的公開例外**：結算提交完成後才可廣播 `ROUND_RESULT`（正常結算含答案、提示、間諜、作者、違規、得票數；作廢只含分數與違規，見 7.1）。
+1. **提交前，只能單播給本人**：答案、提示、角色。作者對應、別人的角色、選票只存在伺服器。
+2. **提交前的畫作例外（限定接收者、不含作者、不可廣播）**：`SPY_REFERENCE`→間諜；`GALLERY`→逐一單播給一般玩家；`SPY_GALLERY`→間諜。
+3. **提交後的公開例外**：結算提交完成後才可廣播 `ROUND_RESULT`（正常結算含答案、提示、間諜、作者、得票數；作廢只含分數，見 7.1）。
+
+### 2.4 公開前畫作的收件規則（Runtime 驗收用）　LEADER APPROVAL REQUIRED
+
+ADR 0005 原文只允許「給間諜的一張參考圖」在 REVEAL 前送出。v6 在投票和猜詞階段多了兩種**角色限定的匿名畫廊**（ADR 0008 部分取代 0005），**需組長明確核准**。Streaming 能單播不代表揭露已核准，所以每一項都要在 runtime 驗收時檢查：
+
+| 封包 | 什麼時候送 | 送給誰（剛好這些人，一人一包） | 可以有的欄位 | **絕對不能有** |
+| :--- | :--- | :--- | :--- | :--- |
+| `SPY_REFERENCE` | 進入 SPY_ACTION 時，一次 | 本局間諜 1 人 | `match_id`、`attempt_id`、`drawing` | 作者、label、任何角色資訊 |
+| `GALLERY` | 進入 VOTING 時，一次 | 本局每位**一般玩家** | `match_id`、`attempt_id`、`items[{label, drawing}]`、`safe_label`、`options` | 作者、角色、票數、間諜是哪張 |
+| `SPY_GALLERY` | 進入 SPY_GUESS 時，一次（只有需要猜詞才送） | 本局間諜 1 人 | `match_id`、`attempt_id`、`items[{label, drawing}]` | 作者、票數、答案 |
+| `CANVAS_SNAPSHOT` | 玩家交畫時 | **只送伺服器** | `match_id`、`attempt_id`、`drawing` | — |
+
+驗收要測的事（假網路＋真 runtime 各一次）：
+
+1. **收件人剛好正確**：間諜收不到 `GALLERY`；一般玩家收不到 `SPY_REFERENCE`、`SPY_GALLERY`；離開的人收不到任何一包。
+2. **都不是廣播**：上面 4 種封包從不出現在 `Broadcast`（core 的白名單已擋，#16）。
+3. **沒有禁止欄位**：每包 payload 的 key 只能是「可以有的欄位」，多一個就失敗（Streaming 的匿名封包也會丟棄多餘欄位）。
+4. **防重播**：舊 `match_id`／`attempt_id` 的畫廊、或 REVEAL 之後才到的畫廊，玩家端一律丟掉。
+5. **REVEAL 前沒有作者**：在 `ROUND_RESULT` 之前，任何玩家收到的任何封包裡都找不到「label ↔ 作者」的對應。
 
 ---
 
@@ -166,7 +184,6 @@ src/pretend2paint/
         ├── roles.py          # choose_spy、deal_words、Deal
         ├── drawings.py       # complete_drawings、pick_reference
         ├── anonymity.py      # SecretAnonymityMap、build_anonymity_map
-        ├── review.py         # ModerationLedger、ReviewPlan、plan_review、review_round、restrict_ledger
         ├── voting.py         # valid_vote_targets、validate_votes、tally_votes、resolve_vote、VoteOutcome、VoteStatus
         ├── guessing.py       # normalize_guess、is_correct_guess
         └── scoring.py        # RoundOutcome、RoundStatus、RoundSettlement、settle_round、settle_void_disconnect、apply_scores、ranking、rank_with_ties、winners
@@ -201,12 +218,10 @@ class ScoreRules:
     civilian_hit: int = 5  # base 的起始值
     civilian_hit_spy_lost_bonus: int = 3
     civilian_hit_per_extra_player: int = 3
-    author_violation_penalty: int = -15
-    reviewer_fail_penalty_3: int = -3
-    reviewer_fail_penalty_4: int = -6
+    # v6：審查處罰係數（author_violation_penalty 等）不再使用
 
 
-def default_phase_seconds() -> dict[Phase, float]: ...  # 【改】照第 2.2 節；REVIEW 是「每張」秒數
+def default_phase_seconds() -> dict[Phase, float]: ...  # 照第 2.2 節（v6 沒有 REVIEW）
 
 
 @dataclass(frozen=True)
@@ -324,7 +339,6 @@ class SecretAnonymityMap:  # 只存在伺服器，不可序列化給玩家
     def public_gallery(
         self, safe_drawing: DrawingId | None = None
     ) -> tuple[PublicDrawing, ...]: ...
-    def public_review_order(self, rng: random.Random) -> tuple[str, ...]: ...
 
 
 def build_anonymity_map(
@@ -334,86 +348,9 @@ def build_anonymity_map(
     # 【改】拿掉 P# 玩家編號（大家用暱稱，沒用到）
 ```
 
-### 4.5 審查
+### 4.5 ~~審查~~（v6 移除）
 
-```python
-def review_vote_quota(n_players: int) -> int: ...  # 【改】ceil((N−3)/2)，支援到 10 人
-def review_threshold(n_players: int) -> int: ...  # ceil(2(N−1)/3)
-
-
-@dataclass(frozen=True)
-class AuthorRecord:
-    confirmed_violations: int = 0
-
-
-@dataclass(frozen=True)
-class ReviewerRecord:
-    failure_streak: int = 0
-    pending_suspensions: int = 0
-
-
-@dataclass(frozen=True)
-class ModerationLedger:
-    authors: Mapping[PlayerId, AuthorRecord] = field(default_factory=dict)
-    reviewers: Mapping[PlayerId, ReviewerRecord] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class ReviewPlan:  # 【新】REVIEW 開始時算一次，A 發畫面、B 驗證都用同一份；伺服器私有
-    attempt_id: int
-    players: tuple[PlayerId, ...]  # 本局全部參與者（含間諜）
-    spy: PlayerId
-    order: tuple[DrawingId, ...]  # 播放順序
-    eligible: frozenset[PlayerId]  # 這局可以檢舉的一般玩家
-    suspended: frozenset[PlayerId]  # 這局被暫停的一般玩家（看得到圖、不能檢舉）
-    quota: int  # 每人可檢舉張數
-    threshold: int  # 判定違規所需票數
-
-
-def plan_review(
-    *,
-    players: Sequence[PlayerId],
-    spy: PlayerId,
-    drawing_authors: Mapping[DrawingId, PlayerId],
-    amap: SecretAnonymityMap,
-    ledger: ModerationLedger,
-    rng: random.Random,
-    attempt_id: int,
-) -> ReviewPlan:
-    ...
-    # 【新】原本 review_round 內部「隨機決定執行哪些暫停」移到這裡，只做一次
-    # 取代 v4 的 eligible_reviewers
-
-
-@dataclass(frozen=True)
-class ReviewResolution:  # 伺服器私有
-    attempt_id: int
-    flagged_drawings: frozenset[DrawingId]
-    penalty_delta: Mapping[PlayerId, int]
-    removed_players: frozenset[PlayerId]
-    ledger: ModerationLedger  # 「待提交」的 ledger，結算提交後才生效（第 11 節）
-
-    def may_show_to_spy_before_guess(self, drawing_id: DrawingId) -> bool: ...
-
-
-def review_round(
-    *,
-    plan: ReviewPlan,
-    drawing_authors: Mapping[DrawingId, PlayerId],
-    votes: Mapping[PlayerId, Sequence[DrawingId]],
-    ledger: ModerationLedger,
-    scores: ScoreRules,
-) -> ReviewResolution:
-    ...
-    # 【改】改收 plan 和 scores（扣分用 scores 裡的係數）；不再收 rng
-    # votes：只能來自 plan.eligible，每人 ≤ plan.quota（A 收的時候先擋，B 再驗一次）
-    # B 驗證一致性：eligible ∪ suspended ＝ players − {spy}、兩者不重疊；
-    #               drawing_authors 的鍵 ＝ set(plan.order)、作者 ⊆ players；不符丟 RuleError
-    #               plan.attempt_id 與目前這局一致；order 沒有重複；每位玩家恰好對應一張畫
-
-
-def restrict_ledger(ledger: ModerationLedger, active: Collection[PlayerId]) -> ModerationLedger: ...
-```
+`review_vote_quota`、`review_threshold`、`ModerationLedger`、`ReviewPlan`、`plan_review`、`ReviewResolution`、`review_round`、`restrict_ledger` 都不再使用。B 已合併的程式（#5）可以先留著不呼叫，之後再清理。
 
 ### 4.6 投票與猜詞
 
@@ -463,7 +400,6 @@ def is_correct_guess(guess: str | None, card: WordCard) -> bool: ...  # None / �
 ```python
 class RoundStatus(StrEnum):
     SCORED = "scored"
-    VOID_REFERENCE = "void_reference"  # 【改】原 VOID_REFERENCE_VIOLATION
     VOID_DISCONNECT = "void_disconnect"  # 【新】
 
 
@@ -480,29 +416,20 @@ class RoundOutcome:
 @dataclass(frozen=True)
 class RoundSettlement:
     status: RoundStatus
-    normal_delta: Mapping[PlayerId, int]
-    disciplinary_delta: Mapping[PlayerId, int]
-    total_delta: Mapping[PlayerId, int]  # 加到計分板的就是這個
+    delta: Mapping[PlayerId, int]  # 【v6】只有勝負分，加到計分板的就是這個
     progress: RoundProgress
     spy_history: Mapping[PlayerId, int]
-    ledger: ModerationLedger
-    removed_players: frozenset[PlayerId]
 
 
 def settle_round(
     *,
     progress: RoundProgress,
-    review: ReviewResolution,
-    reference_drawing: DrawingId,
-    drawing_authors: Mapping[DrawingId, PlayerId],
-    players: Sequence[PlayerId],
-    spy: PlayerId,
     spy_history: Mapping[PlayerId, int],
     rules: ScoreRules,
-    outcome: RoundOutcome | None = None,
+    outcome: RoundOutcome,
 ) -> RoundSettlement:
     ...
-    # outcome=None 只用在參考圖違規；其餘情況必須給 outcome
+    # 【v6】不再收 review、reference_drawing、drawing_authors；outcome 一定要給
 
 
 def settle_void_disconnect(
@@ -510,11 +437,9 @@ def settle_void_disconnect(
     progress: RoundProgress,
     players: Sequence[PlayerId],
     spy_history: Mapping[PlayerId, int],
-    ledger: ModerationLedger,
 ) -> RoundSettlement:
     ...
-    # 【新】全部 0 分、不算完成回合、不改間諜歷史
-    # ledger 傳「上一次提交的」ledger（不是 review_round 剛算出來的），所以本局審查處罰自動作廢
+    # 全部 0 分、不算完成回合、不改間諜歷史
     # 不需要知道誰斷線：移除玩家是 A 的事（A 收到 PeerLeft 就從名單拿掉）
 
 
@@ -533,8 +458,8 @@ def winners(board: Mapping[PlayerId, int]) -> tuple[PlayerId, ...]: ...
 ### 4.8 不可變性（A、B 共同遵守）
 
 - 所有回傳的 dataclass 都是 `frozen=True`；內部的 `Mapping` 用 `types.MappingProxyType` 包起來，或至少回傳**新的** dict，不可共用呼叫者傳進來的物件。
-- B 的函式**絕不原地修改**傳入的 `board`、`ledger`、`history`、`progress`、`used` 以外的參數（`WordBank.draw` 的 `used` 是唯一例外，見第 11 節）。
-- B 要有測試：呼叫 `review_round`、`settle_round`、`settle_void_disconnect` 前後，committed 的物件內容完全不變；作廢後不殘留處罰或歷史變更。
+- B 的函式**絕不原地修改**傳入的 `board`、`history`、`progress`、`used` 以外的參數（`WordBank.draw` 的 `used` 是唯一例外，見第 11 節）。
+- B 要有測試：呼叫 `settle_round`、`settle_void_disconnect` 前後，committed 的物件內容完全不變；作廢後不殘留歷史變更。
 
 ### 4.9 B 不提供的
 
@@ -550,7 +475,6 @@ bank = WordBank.from_records(records)  # records 由 runtime 讀 words.json 而�
 config = GameConfig()
 progress = RoundProgress(target_rounds=config.rounds)
 history: dict[PlayerId, int] = {}
-ledger = ModerationLedger()
 board = {p: 0 for p in players}
 used: set[str] = set()
 last_answer: str | None = None
@@ -572,83 +496,38 @@ while not progress.finished and len(players) >= config.min_players:
     safe_author = pick_reference(civilians, rng)  # 單播參考圖給間諜
     spy_drawing = complete_drawings([spy], submitted_spy)[spy]
 
-    # REVIEW
+    # VOTING：每張畫給一個匿名編號 D#
     drawings = {**civ_drawings, spy: spy_drawing}
     drawing_authors = {f"a{attempt}-{p}": p for p in drawings}
     reference = f"a{attempt}-{safe_author}"
     amap = build_anonymity_map(drawing_authors, rng)
-    plan = plan_review(
-        players=players,
-        spy=spy,
-        drawing_authors=drawing_authors,
-        amap=amap,
-        ledger=ledger,
-        rng=rng,
-        attempt_id=attempt,
+    # 單播 amap.public_gallery(reference) 給一般玩家；收 D# 票
+    votes = {}  # 每人第一張有效票
+    #   target = drawing_authors[amap.drawing_of(label)]
+    #   validate_votes({voter: target}, players, safe_author, spy=spy) 通過才收
+    vote = resolve_vote(tally_votes(votes), spy)
+
+    guess_correct = None
+    if guess_required(vote):  # SPY_GUESS：所有畫（只有編號）單播給間諜
+        guess_correct = is_correct_guess(spy_guess_or_none, card)
+
+    outcome = RoundOutcome(tuple(players), spy, votes, vote, guess_correct, safe_author)
+    settled = settle_round(
+        progress=progress, spy_history=history, rules=config.score, outcome=outcome
     )
-    # 依 plan.order 每張 5 秒，單播給所有一般玩家；plan.suspended 的人檢舉鍵反灰
-    review_votes = {...}  # 只收 plan.eligible；D# → amap.drawing_of(label)
-    review = review_round(
-        plan=plan,
-        drawing_authors=drawing_authors,
-        votes=review_votes,
-        ledger=ledger,
-        scores=config.score,
-    )
-    # review.ledger 是「待提交」，還沒取代 ledger
-
-    if reference in review.flagged_drawings:  # 參考圖違規 → VOID
-        settled = settle_round(
-            progress=progress,
-            review=review,
-            reference_drawing=reference,
-            drawing_authors=drawing_authors,
-            players=players,
-            spy=spy,
-            spy_history=history,
-            rules=config.score,
-        )
-    else:
-        # VOTING：單播 amap.public_gallery(reference) 給一般玩家；收 D# 票
-        votes = {}  # 每人第一張有效票
-        #   target = drawing_authors[amap.drawing_of(label)]
-        #   validate_votes({voter: target}, players, safe_author, spy=spy) 通過才收
-        vote = resolve_vote(tally_votes(votes), spy)
-
-        guess_correct = None
-        if guess_required(vote):  # SPY_GUESS
-            # 只給間諜 review.may_show_to_spy_before_guess(d) 為 True 的畫
-            guess_correct = is_correct_guess(spy_guess_or_none, card)
-
-        outcome = RoundOutcome(tuple(players), spy, votes, vote, guess_correct, safe_author)
-        settled = settle_round(
-            progress=progress,
-            review=review,
-            reference_drawing=reference,
-            drawing_authors=drawing_authors,
-            players=players,
-            spy=spy,
-            spy_history=history,
-            rules=config.score,
-            outcome=outcome,
-        )
 
     # ── 提交點：settle_round 成功後才一次更新下面所有狀態（第 11 節）──
     # REVEAL → ROUND_END
-    board = apply_scores(board, settled.total_delta)
-    progress, history, ledger = settled.progress, dict(settled.spy_history), settled.ledger
-    players = [p for p in players if p not in settled.removed_players]
-    ledger = restrict_ledger(ledger, players)
-    history = {p: n for p, n in history.items() if p in players}
+    board = apply_scores(board, settled.delta)
+    progress, history = settled.progress, dict(settled.spy_history)
 
 # 提交點之前有人斷線：
-#   settled = settle_void_disconnect(progress=progress, players=players,
-#                                    spy_history=history, ledger=ledger)   # ledger＝上次提交的
+#   settled = settle_void_disconnect(progress=progress, players=players, spy_history=history)
 #   公開 7.1 的作廢欄位 → A 從名單移除該玩家 → 人數 < 4 就結束
 # 提交點之後有人斷線：本局照常 REVEAL / ROUND_END，下一局 DEAL 前移除
 
 active_board = {p: s for p, s in board.items() if p in players}
-final = rank_with_ties(active_board)  # 已離開 / 被踢出的人另外列出，不排名
+final = rank_with_ties(active_board)  # 已離開的人另外列出，不排名
 ```
 
 ---
@@ -667,7 +546,6 @@ type Event = (
     | UpdateConfig
     | StartGame
     | SubmitDrawing
-    | FlagDrawing
     | CastVote
     | GuessWord
 )
@@ -719,11 +597,6 @@ class NextRound:
 @dataclass(frozen=True)
 class SubmitDrawing:
     drawing: Drawing  # 可重複；倒數到 0 由 UI 自動送
-
-
-@dataclass(frozen=True)
-class FlagDrawing:
-    label: str  # 審查時檢舉目前這張
 
 
 @dataclass(frozen=True)
@@ -781,7 +654,6 @@ class GameOver:
 class TimerKind(StrEnum):
     PHASE_END = "phase_end"  # 一般階段結束（DEAL、VOTING、SPY_GUESS、REVEAL）；ROUND_END 沒有計時器，等 NEXT_ROUND
     SUBMIT_CLOSE = "submit_close"  # DRAWING / SPY_ACTION：秒數＋寬限到期、定稿
-    REVIEW_ITEM = "review_item"  # REVIEW：第 step 張播完
 
 
 @dataclass(frozen=True)
@@ -790,7 +662,7 @@ class TimerId:
     attempt_id: int
     phase: Phase
     kind: TimerKind
-    step: int = 0  # REVIEW 第幾張；其他為 0
+    step: int = 0  # v6 未使用，固定 0（保留欄位，之後可用）
 ```
 
 伺服器同一時間只有**一個**有效計時器（`active_timer`）。`TimerFired` 的 `timer != active_timer` 一律忽略；換階段時先 `CancelTimer` 舊的。
@@ -840,11 +712,6 @@ class PlayerView:
     my_submitted: bool  # DRAWING / SPY_ACTION：已交過
     reference: Drawing | None  # 間諜：參考圖
 
-    review_item: ReviewItem | None  # REVIEW：目前這張（label、drawing、第幾張、共幾張）
-    flags_left: int  # REVIEW：剩幾次檢舉
-    can_flag: bool  # REVIEW：被暫停時為 False（看得到圖、檢舉鍵反灰）
-    my_flags: frozenset[str]
-
     gallery: tuple[GalleryItem, ...]  # VOTING（一般玩家）/ SPY_GUESS（間諜）
     safe_label: str | None
     vote_options: frozenset[str]
@@ -853,12 +720,12 @@ class PlayerView:
     my_vote: str | None
     must_guess: bool
 
-    reveal: RevealInfo | None  # REVEAL：每張畫的作者、間諜、答案、違規、票數
-    last_round: RoundSummary | None  # ROUND_END：狀態、各人加減分、被踢出的人
+    reveal: RevealInfo | None  # REVEAL：每張畫的作者、間諜、答案、票數
+    last_round: RoundSummary | None  # ROUND_END：狀態、各人加減分
     game_over: GameOverReason | None
     ranking: tuple[tuple[PlayerId, int, int], ...]  # 只含在場玩家
     snapshot_round: int | None  # 分數快照截至第幾回合；開房者斷線時顯示，None＝尚無分數
-    departed: tuple[tuple[PlayerId, int, str], ...]  # 已離開 / 被踢出：(玩家, 分數, 原因)
+    departed: tuple[tuple[PlayerId, int, str], ...]  # 已離開：(玩家, 分數, 原因)
 ```
 
 ```python
@@ -869,14 +736,13 @@ class VoteState(StrEnum):
     ABSTAINED = "abstained"
 ```
 
-`ReviewItem`、`GalleryItem`、`RevealInfo`、`RoundSummary`、`PlayerInfo` 都是 frozen dataclass，欄位見程式。
+`GalleryItem`、`RevealInfo`、`RoundSummary`、`PlayerInfo` 都是 frozen dataclass，欄位見程式。
 
 ### 6.5 GameServer 必擋的封包（只記 log、丟掉）
 
 - 送的人不在本局名單；遊戲中想加入。
 - `attempt_id` 不是目前這局；階段不對；寬限後才到的畫。
-- 身分不對：間諜在 DRAWING 交畫、一般玩家在 SPY_ACTION 交畫、間諜審查或投票、一般玩家猜詞、被暫停的人檢舉。
-- 檢舉超過額度、同一張檢舉兩次、檢舉的不是目前這張。
+- 身分不對：間諜在 DRAWING 交畫、一般玩家在 SPY_ACTION 交畫、間諜投票、一般玩家猜詞。
 - 第二張票（只認第一張有效票）。
 - 未知的 D# 編號；payload 格式錯。
 
@@ -898,23 +764,21 @@ class VoteState(StrEnum):
 | `DEAL_WORD` | S → P | **單播** | `{attempt_id, role, text}` |
 | `CANVAS_SNAPSHOT` | P → S | 單播 | `{attempt_id, drawing}`（可重複） |
 | `SPY_REFERENCE` | S → P（間諜） | **單播** | `{attempt_id, drawing}` |
-| `REVIEW_ITEM` | S → P（審查者） | **單播** | `{attempt_id, label, drawing, index, total, flags_left}` |
-| `REVIEW_FLAG` | P → S | 單播 | `{attempt_id, label}` |
 | `GALLERY` | S → P（一般玩家） | **單播** | `{attempt_id, items:[{label, drawing}], safe_label, options}` |
 | `VOTE` | P → S | 單播 | `{attempt_id, label}`（`label: null`＝主動棄票） |
 | `VOTE_RESULT` | S → P | 廣播 | `{attempt_id, status}` |
 | `SPY_GALLERY` | S → P（間諜） | **單播** | `{attempt_id, items:[{label, drawing}]}` |
 | `SPY_GUESS` | P → S | 單播 | `{attempt_id, text}` |
 | ~~`REVEAL_ALL`~~ | — | — | 【v5.4 提案】併入 `ROUND_RESULT`，見 7.1 |
-| `ROUND_RESULT` | S → P | 廣播 | 沿用 main（`docs/protocol.md`，#17）的欄位，另加 `match_id`、`attempt_id`、`void_reason`、`deltas`、`completed_rounds`、`drawings[].drawing`、`drawings[].flagged`；見 7.1 |
+| `ROUND_RESULT` | S → P | 廣播 | 沿用 main（`docs/protocol.md`，#17）的欄位，另加 `match_id`、`attempt_id`、`deltas`、`completed_rounds`、`drawings[].drawing`；見 7.1 |
 | `GAME_OVER` | S → P | 廣播 | `{reason, ranking}` |
 | `ACTION_RESULT` | S → P | **單播**給送出的人 | `{req, action, accepted, reason, attempt_id}`（見 7.3）【v5.4 提案】 |
 
-不再需要：`SPY_SELECT_REF`、`DRAW_STROKE`。
+不再需要：`SPY_SELECT_REF`、`DRAW_STROKE`。`REVIEW_ITEM`、`REVIEW_FLAG` 留在 `protocol.md`（#39），v6 **不接線、不送出**。
 
 ### 7.1 結算公開的欄位　LEADER APPROVAL REQUIRED
 
-**現況（main）**：Streaming #17 已合併，`docs/protocol.md` 用**一個** `ROUND_RESULT` 同時帶公開資料和分數；作廢時只送 `outcome`、`scores`、`violations`、`removed_players`，不公開答案與間諜（ADR 0005 仍有效）。
+**現況（main）**：Streaming #39 已把 v5.4 的欄位全部做進 `docs/protocol.md` 並合併；送收兩端會檢查型別，**缺欄位或型別不對會被丟棄**。所以 v6 **不改協定**，只決定每個欄位填什麼。
 
 **A 的提案：以 main 為準，不另開一套。**
 
@@ -926,22 +790,18 @@ class VoteState(StrEnum):
 | `outcome`：`escaped`／`caught`／`tie`／`void` | ✅ | | |
 | `spy`、`answer`、`hint`、`spy_guess`、`guess_correct` | ✅ | | 只在正常結算出現 |
 | `drawings[]`：`drawing_index`、`author_name`、`votes`、`marked` | ✅ | | 只在正常結算出現；`marked`＝參考圖 |
-| `violations[]`、`removed_players` | ✅ | | 正常與作廢都有 |
+| `drawings[].flagged` | | ✅ | **v6 恆為 `false`**（沒有審查）；欄位照送，因為 #39 的接收端要求它 |
+| `violations[]`、`removed_players` | ✅ | | **v6 `violations` 恆為 `[]`**，但一定要送（接收端要求陣列）；`removed_players` 放本局中途離開的人，沒有就 `[]` |
 | `scores`：每位玩家的**累計總分** | ✅ | | |
 | `match_id`、`attempt_id` | | ✅ | 防重播（DESIGN 第 7 節） |
-| `void_reason`：`reference`／`disconnect`，非作廢為 null | | ✅ | 兩種作廢的處罰算法不同，UI 也要顯示原因 |
+| `void_reason` | | ✅ | 正常結算為 `null`；**v6 作廢恆為 `"disconnect"`**（`reference` 不會出現） |
 | `deltas`：每位玩家**本局**加減分 | | ✅ | UI 分數畫面要顯示「本局 ＋8」 |
 | `completed_rounds` | | ✅ | 開房者斷線時的分數快照要用（11.2） |
 | `drawings[].drawing` | | ✅ | 間諜在公開前沒看過全部的畫，公開畫面要有圖 |
-| `drawings[].flagged` | | ✅ | 公開哪幾張被確認違規 |
 
-3. **作廢照 ADR 0005，不公開秘密**：作廢只送 `outcome="void"`、`void_reason`、`scores`、`deltas`、`violations`、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
-   - `VOID_REFERENCE`：`violations` 照算（處罰照扣）。
-   - `VOID_DISCONNECT`：`violations` 為 `[]`，`deltas` 全為 0（待提交的處罰全部丟棄）。
-4. **受處分的玩家可以公開**（建議，待組長確認）：`violations[]` 照 main 的格式帶 `player_id`、`name`、`strikes`、`penalty`，讓大家知道「誰被扣 15 分、記點第幾次」，否則分數變化和兩次出局都無法解釋；而且 `removed_players` 本來就會公開被移出的人，隱去識別也藏不住。公開的只有「誰受處分」，**不公開是哪一張畫（label）**，正常結算以外也不公開其他畫的作者。
-   - 副作用：`VOID_REFERENCE` 時，大家會知道受處分的人是參考圖作者、也就是一般玩家。這一局已作廢，下一局會重抽題目和間諜，所以不影響之後的遊戲。
-   - `VOID_DISCONNECT`：`violations=[]`，零罰分。
-5. **永遠不公開**：誰投給誰、誰檢舉誰。只公開每張畫的總票數和是否被確認違規。
+3. **作廢照 ADR 0005，不公開秘密**：v6 只剩一種作廢（`VOID_DISCONNECT`，提交前有人斷線）。只送 `outcome="void"`、`void_reason="disconnect"`、`scores`、`deltas`（全為 0）、`violations`（`[]`）、`removed_players`、`match_id`、`attempt_id`、`completed_rounds`，**不送**答案、提示、間諜、作者與畫作。
+4. ~~受處分玩家的公開範圍~~：v6 沒有處罰，不需要。
+5. **永遠不公開**：誰投給誰。只公開每張畫的總票數。
 6. **不偽造資料**：沒產生的東西就不放進欄位，不補白紙、不補 0 票。
 
 待組長確認後，A／B／Streaming／UI 依本表統一；程式（`MessageType.REVEAL_ALL`）在完整一局的 PR 一起移除。
@@ -1001,7 +861,7 @@ class Phase(StrEnum):
     DEAL = "deal"
     DRAWING = "drawing"
     SPY_ACTION = "spy_action"
-    REVIEW = "review"
+    REVIEW = "review"  # v6 不使用；是否移除由 team leader 決定
     VOTING = "voting"
     SPY_GUESS = "spy_guess"
     REVEAL = "reveal"
@@ -1035,18 +895,14 @@ BLANK_DRAWING = Drawing()
 | B 張瀚元 | `core/rules/`、`tests/core/rules/`；依第 4 節【改】【新】調整；`RULES_DESIGN.md`（差異表） |
 | team leader | `common/types.py`、`pyproject.toml`（runtime 分層）、ADR 更新（0003 改為「開房者裝置跑自動伺服器、所有人都玩」） |
 | Streaming | 第 7 節封包、`protocol.md` |
-| UI | 照 `PlayerView` 做畫面；審查畫面（逐張 5 秒＋檢舉鍵）；各種等待畫面 |
+| UI | 照 `PlayerView` 做畫面；各種等待畫面；畫圖畫面顯示「畫裡禁止寫字」提醒（v6 不做審查畫面） |
 
 ### 9.2 時程
 
 | 日期 | A | B |
 | :--- | :--- | :--- |
-| 11/23 | 本文件定稿；`common` 提案 PR | 本文件定稿；開始改 rules |
-| 11/24 | flow 型別骨架 PR（events / effects / views / timers / packets） | rules PR ①：errors、config、words、progress（通過 uv / ruff） |
-| 11/25～26 | GameServer：LOBBY～SPY_ACTION | rules PR ②：roles、drawings、anonymity、voting、guessing |
-| 11/27～28 | GameServer：REVIEW～ROUND_END | rules PR ③：review、scoring（含 settle_void_disconnect） |
-| 11/29 | PlayerEngine | 一起寫 `test_full_game.py` |
-| 11/30～12/1 | 斷線、安全測試、runtime | 補測試、修 bug |
+| 11/22～28（完成） | flow 型別、GameServer／PlayerEngine 大廳（#16、#23 已合併） | rules v1.2（#5 已合併）、v5.3 候選（#29） |
+| 11/30～12/1 | GameServer 完整一局（DEAL～ROUND_END）＋假網路整場測試；runtime | 依 v6 簡化 `settle_round`（拿掉 review／ledger） |
 | **12/2** | **第一次整合：3 台以上電腦跑完一局** | 同左 |
 | 12/2～12/6 | 修整合問題 | 修整合問題 |
 
@@ -1063,16 +919,14 @@ BLANK_DRAWING = Drawing()
 | # | 項目 | 目前做法 |
 | :--- | :--- | :--- |
 | R1 | 計分平衡：10 人時投中間諜的一般玩家拿 23 分，間諜最多 +3 | 試玩後調 `ScoreRules` |
-| R2 | 10 人時審查時間：10 張 × 5 秒 = 50 秒 | 可接受；太長再改每張秒數 |
 | R3 | 開房者的電腦保有秘密，理論上他能偷看 | 接受（期末專案），報告中說明 |
-| R4 | 「可辨認文字」的定義（數字、符號、箭頭算不算） | 開會時定幾個例子，寫進 game-rules |
+| R4 | **沒有防寫字作弊**（v6 暫緩審查） | 口頭規則＋UI 提醒；報告列為已知限制 |
 | R5 | 平票＝間諜在最高票中，要猜；沒有有效票也要猜；最高票都不是間諜＝逃脫（v5.3 對齊 UI） | **待 team leader 核准** |
 | R9 | 分數畫面等開房者按「下一局」：開房者若一直不按，遊戲會停住 | 接受；開房者離開＝遊戲結束，不會卡死別人 |
-| R6 | 斷線作廢局連處罰也不算 | A 提案，**待 team leader 核准** |
-| R7 | 4～10 人、審查額度公式 ceil((N−3)/2) | A 提案，**待 team leader 核准** |
-| R8 | 新增 REVIEW 會讓一般玩家在 REVEAL 前看到畫作，和 ADR 0005「REVEAL 前畫作只給房主」衝突 | ADR 0008 部分取代 0005（PR #14），team leader 核准 |
+| R7 | 4～10 人 | A 提案，**待 team leader 核准** |
+| R8 | 投票時一般玩家在 REVEAL 前看到匿名畫作，和 ADR 0005「REVEAL 前畫作只給房主」衝突 | ADR 0008 部分取代 0005 |
 
-**核准流程：** 第 1 節與 R5～R8 已寫成 ADR 0008（依賴 #5 的 ADR 0007，部分取代 0005），在 PR #14 等 team leader 核准。核准前，B 先做不受影響的修改（改用 common 型別、修 ruff、ReviewPlan、拆檔），規則數值相關的測試等核准後再改。
+**核准流程：** 第 1 節與 R5～R8 已寫成 ADR 0008（依賴 #5 的 ADR 0007，部分取代 0005），在 PR #14 等 team leader 核准。v6 暫緩審查，R4 改為已知限制。
 
 ---
 
@@ -1085,21 +939,19 @@ BLANK_DRAWING = Drawing()
 | 分數 | `board` | `settled.total_delta` |
 | 回合進度 | `progress` | `settled.progress` |
 | 間諜歷史 | `history` | `settled.spy_history` |
-| 審查紀錄 | `ledger` | `review.ledger` → `settled.ledger` |
-| 名單 | `players` | `settled.removed_players`、斷線者 |
+| 名單 | `players` | 斷線者 |
 
 ```text
-DEAL ─ DRAWING ─ SPY_ACTION ─ REVIEW ─ VOTING ─ SPY_GUESS ─┤提交點├─ REVEAL ─ ROUND_END
+DEAL ─ DRAWING ─ SPY_ACTION ─ VOTING ─ SPY_GUESS ─┤提交點├─ REVEAL ─ ROUND_END
 │◄──────────── 斷線 → VOID_DISCONNECT，丟掉 pending ────────────►│◄─ 斷線 → 結果照算 ─►│
 ```
 
 - **提交點**＝`settle_round()` 成功回傳、伺服器把 pending 寫入 committed 的那一步。
   - 正常局：在 VOTING 或 SPY_GUESS 結束時。
-  - 參考圖違規：在 REVIEW 結束時（VOID_REFERENCE 也是一次提交，處罰照算）。
-- **提交前斷線**：呼叫 `settle_void_disconnect(ledger=committed ledger)`，再把結果寫入 committed（只會增加 `attempts_settled`）。本局審查處罰隨 pending 一起丟掉。
-- **提交後斷線**：不改本局結果；斷線者在下一局 DEAL 前移除，`restrict_ledger` 與 history 同步清掉。
+- **提交前斷線**：呼叫 `settle_void_disconnect()`，再把結果寫入 committed（只會增加 `attempts_settled`）。
+- **提交後斷線**：不改本局結果；斷線者在下一局 DEAL 前移除，history 同步清掉。
 - 同一局只能提交一次；`RoundProgress` 會擋重複結算。
-- **原子性與順序**：GameServer 在單一 asyncio 執行緒依事件抵達順序逐一處理（ADR 0004）。VOID_REFERENCE、VOID_DISCONNECT 與正常結算互相競爭時，**先被處理的事件完成提交**；之後同一局的事件一律忽略。
+- **原子性與順序**：GameServer 在單一 asyncio 執行緒依事件抵達順序逐一處理（ADR 0004）。VOID_DISCONNECT 與正常結算互相競爭時，**先被處理的事件完成提交**；之後同一局的事件一律忽略。
 - **畫面順序**：內部提交在 REVEAL **之前**；玩家看到的畫面順序是 REVEAL → ROUND_END。
 
 ### 11.2 開房者斷線時玩家端的分數
@@ -1108,7 +960,7 @@ DEAL ─ DRAWING ─ SPY_ACTION ─ REVIEW ─ VOTING ─ SPY_GUESS ─┤提交
 - 收到 `PeerLeft(server)`（由 p2p 心跳逾時偵測；心跳與逾時秒數為預期需求，待 P2P 在 #8 確認）→ `GameOver(HOST_LEFT)`，`PlayerView` 顯示快照與「截至第 N 回合」。
 - 若伺服器在提交後、廣播前當機，最新一局無法取得，以快照為準。
 - 從未收到任何 `ROUND_RESULT` → 顯示「遊戲中斷，尚無分數」（`ranking` 為空、`snapshot_round` 為 None）。
-- 作廢局（VOID_DISCONNECT、VOID_REFERENCE）會增加 `attempts_settled`、不增加 `completed_rounds`，所以下一局的 `attempt_id` 一定是新的，不會重複。
+- 作廢局（VOID_DISCONNECT）會增加 `attempts_settled`、不增加 `completed_rounds`，所以下一局的 `attempt_id` 一定是新的，不會重複。
 
 ### 11.3 例外：題庫使用紀錄不回滾
 
