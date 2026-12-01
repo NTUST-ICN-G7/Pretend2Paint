@@ -1,6 +1,7 @@
 """Isolated v5.3 rule proposal for review and testing; pending team approval."""
 
 from .drawings import complete_drawings
+from .gallery import build_anonymity_map, pick_reference, vote_options
 from .review import ReviewPlan, ReviewResolution, plan_review, review_round
 from .rounds import (
     BallotResult,
@@ -21,7 +22,10 @@ __all__ = [
     "RoundStatus",
     "VoteOutcome",
     "VoteStatus",
+    "build_anonymity_map",
     "complete_drawings",
+    "pick_reference",
+    "vote_options",
     "guess_required",
     "plan_review",
     "resolve_ballots",

@@ -77,3 +77,10 @@ Core A verifies the current match and attempt, calls the transition with the
 latest progress, and applies the returned delta and progress together before
 publishing a result. Pass only the active roster's spy history to either
 settlement function. Streaming's current payload contract remains independent.
+
+For the candidate gallery, call `pick_reference(civilians, rng)` and
+`build_anonymity_map(drawing_authors, rng)` once per attempt. Keep the map on
+the server. Use `public_gallery(reference_drawing)` for ordered labels and
+`vote_options(ids, voter=pid, spy=spy, reference_drawing=ref)` for each
+civilian's separate unicast. A checks sender, current match/attempt and
+first accepted ballot, then resolves the label with `ids.author_for_label`.
