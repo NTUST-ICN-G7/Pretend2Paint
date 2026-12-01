@@ -28,6 +28,7 @@ class Phase(StrEnum):
 
 class RoundStatus(StrEnum):
     SCORED = "SCORED"
+    VOID_DISCONNECT = "VOID_DISCONNECT"
     VOID_REFERENCE_VIOLATION = "VOID_REFERENCE_VIOLATION"
 
 

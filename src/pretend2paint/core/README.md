@@ -4,34 +4,49 @@
 
 ## 概觀 / Overview
 
-目前這個 PR **只提交 Part B v1.2.0 候選規則函式庫供審查**，尚未連接團隊的 Host/Streaming/UI。模組為純邏輯、沒有網路 I/O；僅依賴 Python 標準函式庫。
+Core A can import the authorized referee primitives from `pretend2paint.core.rules`. ADR 0007 places the referee inside the room owner's process. Core A owns its event ordering, timers, state assignment and publication.
+Core A 可從 `pretend2paint.core.rules` 匯入裁判函式。依 ADR 0007，裁判在房主的程序執行，事件順序、計時、狀態提交及派送由 Core A 負責。
 
-This PR contributes a **review-only Part B v1.2.0 rule package**. It is not yet connected to the team Host/Streaming/UI engines, and it performs no network I/O.
-
-**整合阻礙 / Decision conflict:** `docs/decisions/0003-host-authority.md` 確立真人 Host 為權威節點，但 v1.2.0 的設計假定所有真人都參賽，另由自動裁判管理秘密。**請組長與 Core A 負責人確認正式架構後再合併／串接。**
-
-## 公開 API / Public API
-
-The complete provisional public interface is exported in `pretend2paint.core.part_b.__init__` without modifying `common/types.py` or other modules.
+## Core A integration / 整合入口
 
 ```python
-from pretend2paint.core.part_b import (
-    GameConfig,
-    ScoreRules,
-    WordBank,
-    choose_spy,
-    build_anonymity_map,
-    ModerationLedger,
-    review_round,
-    RoundProgress,
-    settle_round,
-    RoundStatus,
+from random import Random
+from pretend2paint.core import rules
+
+rng = Random(12)  # reproducible example; inject the server RNG in a game
+players = ("host", "b", "c", "d")
+bank = rules.WordBank.from_records([{"answer": "pear", "hint": "a fruit"}])
+used = set()
+progress = rules.RoundProgress(target_rounds=2).begin_attempt()
+card = bank.draw(rng, used, last_answer=None)
+spy = rules.choose_spy(players, rng)
+private = rules.deal_words(players, spy, card)
+assert private[spy].text == card.hint
+settled = rules.settle_void_disconnect(
+    progress=progress,
+    attempt_id=1,
+    players=players,
+    spy_history={},
+    ledger=rules.ModerationLedger(),
 )
+assert settled.progress.completed_rounds == 0
+assert settled.progress.begin_attempt().current_attempt_id == 2
 ```
 
-`GameConfig` controls rounds/timing, `WordBank` supplies vetted answer/hint pairs, `choose_spy` implements weighted random spy assignment, `build_anonymity_map` creates private labels, `review_round` resolves limited civilian-only violation votes, and `settle_round` applies void/scored outcomes with completed-round accounting.
+| API | 呼叫時機及資料責任 |
+| --- | --- |
+| `WordBank.from_records / draw` | Runtime 讀取題庫後注入；A 保存每場 used 與上一個已發出的答案。作廢也保留用題紀錄。 |
+| `choose_spy / deal_words` | 此入口採均勻抽取。A 只單播該收件者的 role、text，帶目前 match_id、attempt_id。整份對照僅供房主保管。 |
+| `complete_drawings / shuffle_gallery / resolve_blind_pick` | A 提供合格作者與最後已接受的 common.Drawing。缺件補 common.BLANK_DRAWING；傳給間諜的參考圖不帶作者。 |
+| `is_correct_guess / apply_scores / rank_with_ties / winners` | 正規化比對、套用已驗證增量、傳入合格玩家分數表後排序；排名回傳 (player_id, score, rank)。 |
+| `RoundProgress / settle_void_disconnect` | #8 核准的提交前斷線。用移除前的名單與先前已提交的 ledger/history，得到唯讀增量與新進度。輸入錯誤、已關閉或過期 attempt 拋出 RuleError。 |
 
-詳細簽名、參數、錯誤、可見性與呼叫順序：[`part_b_docs/INTEGRATION.md`](part_b_docs/INTEGRATION.md)。本資料夾原有 A 模組程式不在此 PR 中實作或修改。
+Process a disconnect only on the authoritative server for a currently active player. Check match and attempt, consume the current snapshot, install the result once before any await or publish, then apply roster changes. Calling a pure function twice on the same old snapshot cannot serialize events. Freeze the board with the other committed fields. Current Streaming expects outcome=void, void_reason=disconnect, scores, deltas, completed_rounds, match_id, attempt_id, violations and removed_players. Keep unpublished data private.
+僅由房主處理仍在場玩家的離線事件。先核對場次與局次，讀取目前快照，在任何 await 或公開之前一次寫入新結果與分數，再異動名單。使用同一份舊快照重複呼叫純函式無法替事件排序。斷線結果只發送上述協定欄位。
+
+## Existing policy models / 既有規則模型
+
+`pretend2paint.core.part_b` 保留舊版 API（含候選數值與玩法）。GameServer 目前使用 flow.LobbySettings；v1.2 的 GameConfig 有不同的 Phase、秒數及人數上限。#29 的 v5.3 與 #38 的精簡玩法需各自審查。完整多人遊戲仍須 Core A 與 Runtime 接線。
 
 ## 快速檢查 / Quick checks
 
@@ -39,16 +54,3 @@ from pretend2paint.core.part_b import (
 uv run python -m pretend2paint.core.part_b.examples.rules_demo
 uv run pytest tests/core/test_part_b_*.py
 ```
-
-## 和其他模組約定 / Integration boundaries
-
-- Part A must authenticate senders, own timers/state, and call rule functions.
-- Part B does not transmit secrets or drawings. All private mappings and moderation records must stay on the authoritative process.
-- `Role` re-exports the existing `pretend2paint.common.types.Role` with lowercase values; the old Part B import paths remain valid. The candidate `Phase` is still separate pending approval of the shared phase contract. Current team protocol and ADRs remain authoritative.
-- Production integration may require a separate agreed PR for `common/`, `docs/game-rules.md`, `docs/protocol.md`, and team ADRs. No such cross-module changes are proposed here.
-
-## 尚未完成 / Not done
-
-- [ ] Complete shared Phase alignment and reduction of unapproved candidate rules; the host/referee decision is recorded in ADR 0007 in this PR, and Role alignment is pending CI validation.
-- [ ] Agree on packet contracts with Streaming and state transitions with Core A.
-- [ ] Run full project CI against Python 3.14, uv-managed dependencies, and real multiplayer integration.
