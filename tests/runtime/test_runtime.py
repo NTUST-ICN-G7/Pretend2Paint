@@ -422,7 +422,7 @@ def test_localhost_canvas_receipts_unicast_retry_and_host_loopback() -> None:
             for c in (host, guest):
                 assert (
                     sum(
-                        isinstance(event, ViewChanged) and event.view.my_submitted
+                        isinstance(event, ViewChanged) and event.view.drawing_result is not None
                         for event in c.events
                     )
                     == 2
@@ -431,6 +431,31 @@ def test_localhost_canvas_receipts_unicast_retry_and_host_loopback() -> None:
         finally:
             for c in reversed(clients):
                 await c.runtime.stop()
+
+    asyncio.run(scenario())
+
+
+def test_localhost_canvas_acceptance_survives_rejected_pending_replacement() -> None:
+    async def scenario() -> None:
+        host, *guests = clients = make_clients(4)
+        try:
+            await open_match(clients, drawing_seconds=15)
+            for client in clients:
+                await client.wait_view(lambda v: v.phase is Phase.DRAWING)
+            guest = next(c for c in guests if c.last_view().my_role is Role.CIVILIAN)
+            original = sample_drawing(1)
+            invalid = Drawing((Stroke("invalid", 0.1, ((0.2, 0.3),)),))
+            await guest.runtime.handle_command(SubmitDrawing(original))
+            await guest.runtime.handle_command(SubmitDrawing(invalid))
+            pending = guest.last_view()
+            assert pending.drawing_pending == 2 and not pending.my_submitted
+            final = await guest.wait_view(lambda v: v.drawing_result == (2, False))
+            assert final.my_submitted and final.drawing_pending is None
+            assert final.errors
+            assert host.runtime._room.server._drawings[guest.runtime.my_id] == original
+        finally:
+            for client in reversed(clients):
+                await client.runtime.stop()
 
     asyncio.run(scenario())
 

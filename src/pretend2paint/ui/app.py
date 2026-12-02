@@ -7,6 +7,7 @@ import logging
 import queue
 import tkinter as tk
 from collections.abc import Callable
+from math import ceil
 from tkinter import ttk
 from typing import Any
 
@@ -82,8 +83,8 @@ class App:
         self._lobby_page = tk.Frame(self._body)
         self._role_page = tk.Frame(self._body)
         self._waiting = ttk.Label(self._body, padding=60, font=("TkDefaultFont", 16))
-        self._drawing = DrawingScreen(self._body, self._adapter)  # type: ignore[arg-type]
-        self._spy_drawing = SpyDrawingScreen(self._body, self._adapter)  # type: ignore[arg-type]
+        self._drawing = DrawingScreen(self._body, self._adapter, authoritative=True)  # type: ignore[arg-type]
+        self._spy_drawing = SpyDrawingScreen(self._body, self._adapter, authoritative=True)  # type: ignore[arg-type]
         self._voting = VotingScreen(
             self._body,
             on_vote=lambda label: self._net.put(CastVote(label)),
@@ -214,20 +215,20 @@ class App:
         self._countdown.sync((view.attempt_id, view.phase), seconds)
         # 參考圖可能比階段晚到，到了要重新開始；其他重送都不動畫布。
         key = (view.attempt_id, view.reference if screen is Screen.SPY_DRAWING else None)
-        if self._started.get(screen) == key:
-            return
-        self._started[screen] = key
         remaining = self._countdown.remaining()
-        page.start({**payload, "time_limit": 0 if remaining is None else round(remaining)})
+        if self._started.get(screen) != key:
+            self._started[screen] = key
+            page.start({**payload, "time_limit": 0 if remaining is None else ceil(remaining)})
+        page.update_submission(view, drawing_open=remaining != 0)
 
     def _auto_submit(self) -> None:
         """時間到自動交畫（DESIGN.md：倒數到 0 由 UI 送出）；畫面自己會擋重複送。"""
         if self._countdown.remaining() != 0:
             return
         if self._current is self._drawing:
-            self._drawing.submit_drawing()
+            self._drawing.submit_at_deadline()
         elif self._current is self._spy_drawing:
-            self._spy_drawing.submit_drawing()
+            self._spy_drawing.submit_at_deadline()
 
 
 def force_light(root: tk.Tk) -> None:

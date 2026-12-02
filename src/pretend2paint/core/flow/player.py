@@ -72,7 +72,7 @@ class PlayerEngine:
         self._view = PlayerView()
         self._join_sent = False
         self._req = 0
-        self._pending_canvas_req: int | None = None
+        self._unacknowledged_drawings: set[int] = set()
         self._match_id: str | None = None
         self._retired_matches: set[str] = set()
         """換到新的 match 之後，舊的 match_id 放這裡，之後再收到一律丟掉。"""
@@ -131,19 +131,19 @@ class PlayerEngine:
 
     def _action(self, kind: MessageType, **payload: Any) -> list[Effect]:
         self._req += 1
+        sent = self._send(
+            kind,
+            {
+                **payload,
+                "match_id": self._match_id,
+                "attempt_id": self._view.attempt_id,
+                "req": self._req,
+            },
+        )
         if kind is MessageType.CANVAS_SNAPSHOT:
-            self._pending_canvas_req = self._req
-        return [
-            self._send(
-                kind,
-                {
-                    **payload,
-                    "match_id": self._match_id,
-                    "attempt_id": self._view.attempt_id,
-                    "req": self._req,
-                },
-            )
-        ]
+            self._unacknowledged_drawings.add(self._req)
+            return [*self._update(drawing_pending=self._req, drawing_result=None), sent]
+        return [sent]
 
     def _on_join(self, nickname: str) -> list[Effect]:
         if self._join_sent:
@@ -209,9 +209,10 @@ class PlayerEngine:
             return []  # payload 格式錯：丟掉，不改畫面
 
     def _on_canvas_result(self, payload: Mapping[str, Any]) -> list[Effect]:
+        req = _require(payload["req"], int)
         if (
             payload["action"] != MessageType.CANVAS_SNAPSHOT.value
-            or _require(payload["req"], int) != self._pending_canvas_req
+            or req not in self._unacknowledged_drawings
             or _require(payload["attempt_id"], int) != self._view.attempt_id
         ):
             return []
@@ -222,10 +223,17 @@ class PlayerEngine:
         if not accepted:
             reason = RejectReason(reason)
 
-        self._pending_canvas_req = None
-        if accepted:
-            return self._update(my_submitted=True)
-        return self._ui_error(f"畫作提交被拒絕（{reason}）")
+        self._unacknowledged_drawings.remove(req)
+        if req != self._view.drawing_pending:
+            if accepted and not self._view.my_submitted:
+                return self._update(my_submitted=True, errors=self._view.errors)
+            return []
+        return self._update(
+            drawing_pending=None,
+            drawing_result=(req, accepted),
+            my_submitted=self._view.my_submitted or accepted,
+            errors=() if accepted else (f"畫作提交被拒絕（{reason}）",),
+        )
 
     def _on_play(self, kind, p):
         v = self._view
@@ -388,8 +396,10 @@ class PlayerEngine:
         if new_match and self._match_id is not None:
             self._retired_matches.add(self._match_id)
         self._match_id = match_id
-        self._pending_canvas_req = None
+        self._unacknowledged_drawings.clear()
         return self._update(
+            drawing_pending=None,
+            drawing_result=None,
             my_role=None if new_round else self._view.my_role,
             my_text=None if new_round else self._view.my_text,
             **(
@@ -425,9 +435,12 @@ class PlayerEngine:
     def _on_peer_left(self, player: PlayerId) -> list[Effect]:
         if player != self._server:
             return []  # 其他人斷線由伺服器通知
-        self._pending_canvas_req = None
+        self._unacknowledged_drawings.clear()
         reason = GameOverReason.HOST_LEFT
-        return [*self._update(game_over=reason.value, can_start=False), GameOver(reason)]
+        return [
+            *self._update(game_over=reason.value, can_start=False, drawing_pending=None),
+            GameOver(reason),
+        ]
 
     # ------------------------------------------------------------------ 工具
 
@@ -437,9 +450,9 @@ class PlayerEngine:
     def _send(self, kind: MessageType, payload: Mapping[str, Any]) -> Unicast:
         return Unicast(to=self._server, message_type=kind, payload=payload)
 
-    def _update(self, **changes: Any) -> list[Effect]:
+    def _update(self, *, errors: tuple[str, ...] = (), **changes: Any) -> list[Effect]:
         """套用伺服器給的新狀態；同時清掉上一個操作留下的錯誤提示。"""
-        self._view = replace(self._view, errors=(), **changes)
+        self._view = replace(self._view, errors=errors, **changes)
         return [ViewChanged(self._view)]
 
     def _ui_error(self, message: str) -> list[Effect]:

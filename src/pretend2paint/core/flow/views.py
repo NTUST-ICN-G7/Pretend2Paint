@@ -147,6 +147,10 @@ class PlayerView:
     """分數快照截至第幾回合；None＝尚無分數。"""
     errors: tuple[str, ...] = field(default=())
     """要顯示給玩家的提示，例如「暱稱不可空白」。"""
+    drawing_pending: int | None = None
+    """最新仍在等待回執的畫作 req。"""
+    drawing_result: tuple[int, bool] | None = None
+    """最新畫作操作的回執 (req, accepted)。"""
 
     def __post_init__(self) -> None:
         if self.settings is not None:
