@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pretend2Paint</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="row"><h1>Pretend2Paint</h1><button id="leave" class="secondary" hidden>離開房間</button></header>
+    <p id="error" role="alert" hidden></p>
+    <section id="pairing" class="card">
+      <form id="pair-form">
+        <label for="code">配對碼</label>
+        <div class="row"><input id="code" maxlength="12" required autocapitalize="none" autocomplete="off" spellcheck="false"><button>連線</button></div>
+        <p class="note">向啟動 Adapter 的組員取得配對碼。同一工作階段只代表一位玩家。</p>
+      </form>
+    </section>
+    <section id="landing" class="card" hidden>
+      <label for="nickname">暱稱</label><input id="nickname" maxlength="16" autocomplete="off">
+      <form id="create-form" class="room-form">
+        <label for="name">新房名稱</label>
+        <div class="row"><input id="name" maxlength="32" required><button>開房</button></div>
+      </form>
+      <form id="join-form" class="room-form">
+        <label for="address">房間碼或房主 IPv4</label>
+        <div class="row"><input id="address" maxlength="80" autocapitalize="none" autocomplete="off" spellcheck="false" required><button>加入</button></div>
+      </form>
+      <ul id="rooms"></ul>
+    </section>
+    <section id="game" hidden>
+      <div class="card game-header">
+        <div class="row"><h2 id="phase"></h2><output id="timer"></output></div>
+        <p id="room"></p>
+        <p id="secret" class="secret" hidden></p>
+        <ul id="players" class="players"></ul>
+      </div>
+      <section id="lobby" class="card" hidden>
+        <form id="settings" hidden>
+          <label for="rounds">局數</label><input id="rounds" type="number" min="1" max="10" required>
+          <label for="draw-time">作畫秒數</label><input id="draw-time" type="number" min="1" max="300" required>
+          <button>更新設定</button>
+        </form>
+        <button id="start" hidden>開始遊戲</button>
+      </section>
+      <section id="drawing" class="card" hidden>
+        <h3 id="reference-title" hidden>間諜的參考圖</h3>
+        <canvas id="reference" class="reference" aria-label="參考畫作" hidden></canvas>
+        <canvas id="board" aria-label="作畫畫布"></canvas>
+        <div class="row">
+          <label for="ink">筆色</label><input id="ink" type="color" value="#20263a">
+          <button id="clear" class="secondary">清除</button><button id="submit">提交畫作</button>
+        </div>
+        <p id="drawing-state" aria-live="polite"></p>
+      </section>
+      <section id="gallery" class="card" hidden>
+        <div id="pictures" class="gallery"></div>
+        <button id="abstain" class="secondary" hidden>棄票</button>
+      </section>
+      <form id="guess" class="card" hidden>
+        <label for="word">猜詞</label>
+        <div class="row"><input id="word" maxlength="20" required autocomplete="off"><button>送出</button></div>
+      </form>
+      <section id="result" class="card" hidden>
+        <h3 id="summary">本局結果</h3>
+        <p id="details"></p><ol id="ranking"></ol>
+        <div id="revealed" class="gallery"></div>
+        <button id="next" hidden>下一局</button>
+      </section>
+      <p id="waiting" class="note" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

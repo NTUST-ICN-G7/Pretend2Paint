@@ -1,0 +1,38 @@
+:root { color-scheme: light; font: 17px system-ui, sans-serif; color: #20263a; background: #eef2f6; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 66rem; margin: 0 auto; padding: 1.2rem max(1rem, env(safe-area-inset-right)) 2rem max(1rem, env(safe-area-inset-left)); }
+h1, h2, h3, p { margin: 0 0 .55rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.25rem; }
+.row { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+header, .game-header .row { justify-content: space-between; }
+.card { background: #fff; border: 1px solid #ccd6e2; border-radius: .7rem; padding: 1rem; margin: .75rem 0; }
+input, button { font: inherit; min-height: 44px; border-radius: .45rem; }
+input { max-width: 100%; min-width: 0; border: 1px solid #8090a6; padding: .42rem .65rem; }
+input[type="color"] { padding: .15rem; width: 52px; }
+label { display: block; margin-bottom: .25rem; }
+form .row input { flex: 1 1 10rem; }
+button { font-weight: 650; color: #fff; background: #2457a5; border: 0; padding: .45rem .8rem; cursor: pointer; }
+button.secondary { color: #243c65; background: #e7edf6; }
+button:disabled { opacity: .55; cursor: default; }
+.note { color: #424f62; margin-top: .75rem; }
+.secret { padding: .55rem .75rem; border-left: .25rem solid #3571c8; background: #e9f0ff; }
+#timer { font-variant-numeric: tabular-nums; font-weight: bold; }
+#error { background: #fee8e5; color: #8a2521; padding: .65rem; border-radius: .45rem; }
+#rooms, .players { margin-bottom: 0; padding-left: 1.3rem; }
+.players { display: flex; flex-wrap: wrap; gap: .25rem 1.6rem; }
+.room-form { margin-top: .75rem; }
+#settings { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin-bottom: .6rem; }
+#settings input { width: 5rem; }
+canvas { display: block; background: white; border: 1px solid #aebdd0; border-radius: .4rem; }
+#board, .reference, .gallery canvas { width: 100%; aspect-ratio: 4 / 3; height: auto; }
+#board { width: min(100%, 70vh, 720px); touch-action: none; user-select: none; -webkit-user-select: none; margin-bottom: .65rem; }
+.reference { width: min(100%, 15rem); margin-bottom: .65rem; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; }
+.gallery figure { margin: 0; }
+.gallery figcaption { margin: .3rem 0; }
+@media (orientation: portrait) {
+  #board { width: min(100%, 720px); }
+}

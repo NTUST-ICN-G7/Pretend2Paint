@@ -82,6 +82,8 @@ class RuntimeOptions:
     """TCP 監聽位址。"""
     seed: int | None = None
     """GameServer 的亂數種子（測試用）；`None` 表示每次不同。"""
+    browser_port: int | None = None
+    """可將公開房間清單與本機玩家專用的 UDP 埠分開。"""
 
     def pool_kwargs(self) -> dict[str, Any]:
         """轉成 `ConnectionPool` 的參數。"""
@@ -98,9 +100,8 @@ class RuntimeOptions:
 
     def browser_kwargs(self) -> dict[str, Any]:
         """轉成 `RoomBrowser` 的參數。"""
-        if self.discovery_port is None:
-            return {}
-        return {"discovery_port": self.discovery_port}
+        port = self.browser_port if self.browser_port is not None else self.discovery_port
+        return {} if port is None else {"discovery_port": port}
 
 
 class _Room:
