@@ -54,3 +54,35 @@ Process a disconnect only on the authoritative server for a currently active pla
 uv run python -m pretend2paint.core.part_b.examples.rules_demo
 uv run pytest tests/core/test_part_b_*.py
 ```
+
+### v6 正常回合的隔離 API（待組長核准）
+
+`from pretend2paint.core.rules import demo`。逐一呼叫 `pick_reference`、
+`build_anonymity_map`、`vote_options`、`resolve_ballots`、`guess_required`。
+房主依目前局次保存作者對應；每局只建立一次。用 `rules.is_correct_guess`
+判定答案，逾時傳 None。已驗證的本局票與猜詞結果交給 `demo.settle_round`。
+房主以單一賦值安裝 `result.state` 再發送結果，中間不 await。斷線分支以
+同一個當前狀態呼叫 `demo.settle_void_disconnect`。兩個 API 都比對
+match_id 及 attempt_id，保留離開者的歷史。最後排名由當前有效名單過濾。
+此入口不執行審查或處罰。DESIGN §2.4 的兩種公開前匿名畫廊仍待組長決議。
+
+```python
+from pretend2paint.core import rules
+from pretend2paint.core.rules import demo
+
+players = ("host", "b", "c", "d")
+state = demo.MatchState("m", rules.RoundProgress(2), dict.fromkeys(players, 0))
+state = state.begin_attempt(players)
+result = demo.settle_round(
+    state=state,
+    match_id="m",
+    attempt_id=1,
+    spy="d",
+    safe_author="b",
+    ballots={"host": "d", "c": None},
+    guess_correct=False,
+    rules=demo.ScoreRules(),
+)
+state = result.state
+assert state.progress.completed_rounds == 1
+```
