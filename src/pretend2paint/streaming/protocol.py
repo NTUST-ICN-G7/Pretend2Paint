@@ -52,6 +52,7 @@ class PacketType(IntEnum):
     VOTE_RESULT = 0x12
     SPY_GALLERY = 0x13
     GAME_OVER = 0x14
+    ACTION_RESULT = 0x15
 
 
 PACKET_TYPES = frozenset(PacketType)
@@ -101,6 +102,7 @@ REQUIRED_FIELDS: dict[int, tuple[str, ...]] = {
     PacketType.VOTE_RESULT: (*GAME_ID_FIELDS, "status"),
     PacketType.SPY_GALLERY: (*GAME_ID_FIELDS, "items"),
     PacketType.GAME_OVER: ("reason", "ranking"),
+    PacketType.ACTION_RESULT: ("req", "action", "accepted", "reason", "attempt_id"),
 }
 """各封包 payload 必備的欄位；收到缺欄位的封包會被丟棄，不會交給上層。"""
 
@@ -263,6 +265,32 @@ def _gallery_options_error(options: object, items: list) -> str | None:
     return None
 
 
+def _action_result_error(payload: dict) -> str | None:
+    """操作回執（DESIGN.md 7.3，Core B #49 Q-12 定案）：房主單播給原送出者。
+
+    ``req`` 是每個可信 sender × 房間連線從 1 遞增的正整數（不能是 bool），由 Core 產生與去重：
+    同一個 ``req`` 重送要回同一份回執、不重做副作用；比已接受的 ``req`` 舊的回覆不能覆蓋它——
+    這些都是 Core 的語意，streaming 只驗證型別。``reason`` 的值是 Core 的 ``RejectReason.value``，
+    streaming 只檢查是非空字串，因為 RejectReason 在 core，streaming 不能 import（分層規則）。
+    大廳操作（如 ``JOIN_ROOM``）沒有場次，``attempt_id`` 固定為 ``None``。
+    """
+    if payload.keys() != set(REQUIRED_FIELDS[PacketType.ACTION_RESULT]):
+        return "unknown action result fields"
+    if type(payload["req"]) is not int or payload["req"] < 1:
+        return "req must be a positive integer"
+    action, accepted, reason = payload["action"], payload["accepted"], payload["reason"]
+    if type(action) is not str or not action or type(accepted) is not bool:
+        return "action must be a non-empty string and accepted a boolean"
+    if accepted and reason is not None:
+        return "reason must be null when accepted"
+    if not accepted and (type(reason) is not str or not reason):
+        return "reason must be a non-empty string when rejected"
+    attempt_id = payload["attempt_id"]
+    if attempt_id is not None and type(attempt_id) is not int:
+        return "attempt_id must be an integer or null"
+    return None
+
+
 def _game_packet_error(packet_type: int, payload: dict) -> str | None:
     """檢查遊戲中封包：場次編號與各類型的欄位型別。"""
     has_ids = GAME_ID_FIELDS[0] in REQUIRED_FIELDS[packet_type]
@@ -399,6 +427,8 @@ def payload_error(packet_type: int, payload: dict) -> str | None:
 
     if packet_type == PacketType.ROUND_STATE_SYNC:
         return _round_state_error(payload)
+    if packet_type == PacketType.ACTION_RESULT:
+        return _action_result_error(payload)
     if packet_type in GAME_PACKET_TYPES:
         return _game_packet_error(packet_type, payload)
     if packet_type in (
