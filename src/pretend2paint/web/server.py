@@ -200,9 +200,11 @@ class WebServer(ThreadingHTTPServer):
         players: int,
         idle_seconds: float = IDLE_SECONDS,
         discovery_host: str = "255.255.255.255",
+        full_round: bool = False,
     ) -> None:
         self.host = lan_address(host)
         self.ports = tuple(range(peer_port, peer_port + players))
+        self.full_round = full_round
         if (
             not 1 <= players <= 10
             or not 1 <= discovery_port <= 65535
@@ -298,6 +300,7 @@ class WebServer(ThreadingHTTPServer):
                 discovery_port=port,
                 browser_port=self.discovery_port,
                 discovery_targets=self.targets,
+                full_round=self.full_round,
             ),
             port,
         )

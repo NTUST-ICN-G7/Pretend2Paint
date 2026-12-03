@@ -55,7 +55,10 @@ class GameServer:
         *,
         words: rules.WordBank | None = None,
         protocol_version: int | None = None,
+        galleries: bool = False,
     ) -> None:
+        self._galleries = galleries
+        """開房者用 --full-round 啟動時才送投票與猜詞畫廊（DESIGN §2.4 尚待組長核准）。"""
         self._protocol_version = protocol_version
         self._last_req: dict[PlayerId, int] = {}
         self._canvas_receipts: dict[PlayerId, dict[str, Any]] = {}
@@ -296,8 +299,8 @@ class GameServer:
         return []
 
     def _gallery_permitted(self) -> bool:
-        """Await the leader's decision on both pre-reveal galleries (DESIGN §2.4)."""
-        return False
+        """DESIGN §2.4 的兩種畫廊；預設關閉，等組長核准。"""
+        return self._galleries
 
     def _gallery_items(self):
         return [

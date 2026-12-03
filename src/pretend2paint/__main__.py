@@ -26,13 +26,18 @@ def main(argv: list[str] | None = None) -> None:
         help="使用文字介面",
     )
     parser.add_argument("--discovery-port", type=int, help="UDP discovery port（所有人要一樣）")
+    parser.add_argument(
+        "--full-round",
+        action="store_true",
+        help="（開房者）開放投票與猜詞，可玩完整一局；DESIGN §2.4 尚待組長核准",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="顯示 debug log")
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    options = RuntimeOptions(discovery_port=args.discovery_port)
+    options = RuntimeOptions(discovery_port=args.discovery_port, full_round=args.full_round)
 
     if args.cli:
         from pretend2paint.cli import run

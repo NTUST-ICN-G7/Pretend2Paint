@@ -83,6 +83,8 @@ class RuntimeOptions:
     seed: int | None = None
     """GameServer 的亂數種子（測試用）；`None` 表示每次不同。"""
     browser_port: int | None = None
+    full_round: bool = False
+    """開房時送出投票與猜詞畫廊，可玩完整一局（DESIGN §2.4 尚待組長核准）。"""
     """可將公開房間清單與本機玩家專用的 UDP 埠分開。"""
 
     def pool_kwargs(self) -> dict[str, Any]:
@@ -202,6 +204,7 @@ class GameRuntime:
             self._rng,
             words=rules.WordBank.from_records(records),
             protocol_version=STREAM_PROTOCOL_VERSION,
+            galleries=self._options.full_round,
         )
         await self._stop_browser()
         room = self._wire(pool, server_id=pool.peer_id, server=server, room_name=cmd.room_name)
