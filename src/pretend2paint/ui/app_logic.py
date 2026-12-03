@@ -80,7 +80,11 @@ def waiting_text(view: PlayerView | None) -> str:
     """等待畫面的文字。"""
     if view is None:
         return "連線中……"
-    return _WAITING_TEXT.get(view.phase, "請稍候……")
+    text = _WAITING_TEXT.get(view.phase, "請稍候……")
+    if view.my_text and view.game_over is None:
+        label = "你的提示" if view.my_role is Role.SPY else "你的題目"
+        text += f"\n\n{label}：{view.my_text}"
+    return text
 
 
 @dataclass(slots=True)

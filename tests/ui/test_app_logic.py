@@ -24,6 +24,7 @@ from pretend2paint.ui.app_logic import (
     room_code,
     room_lines,
     screen_for,
+    waiting_text,
 )
 
 ENTERED = RoomEntered("host-1", "me", False, ())
@@ -178,3 +179,11 @@ def test_view_is_replaceable() -> None:
     assert state.screen is Screen.DRAWING
     state.apply(ViewChanged(dataclasses.replace(view, waiting=True)))
     assert state.screen is Screen.WAITING
+
+
+def test_waiting_text_keeps_showing_the_players_word():
+    spy = PlayerView(phase=Phase.DRAWING, my_role=Role.SPY, my_text="黃色的水果")
+    assert "你的提示：黃色的水果" in waiting_text(spy)
+    civilian = PlayerView(phase=Phase.SPY_ACTION, my_role=Role.CIVILIAN, my_text="香蕉")
+    assert "你的題目：香蕉" in waiting_text(civilian)
+    assert "：" not in waiting_text(PlayerView(phase=Phase.DEAL))
