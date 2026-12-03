@@ -5,8 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from pretend2paint.core.flow import PlayerView
-from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
+pytest.importorskip("tkinter")  # CI 沒有 tkinter；有的電腦照常跑
+
+from pretend2paint.core.flow import PlayerView  # noqa: E402
+from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen  # noqa: E402
 
 
 @pytest.fixture(params=[DrawingScreen, SpyDrawingScreen])
