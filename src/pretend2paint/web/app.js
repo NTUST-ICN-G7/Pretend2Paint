@@ -413,7 +413,8 @@ function updateTime() {
   $("clear").disabled = !editing();
   $("submit").disabled = !editing();
   if (drawEnabled(view)) {
-    text("drawing-state", pending ? "送出中，等待房主確認" :
+    text("drawing-state", requestError ? "送出失敗：" + requestError :
+      pending ? "送出中，等待房主確認" :
       accepted(view) ? "畫作已送出" :
       view.drawing_result?.[1] === false
         ? (view.my_submitted ? "本次提交未接受，先前已接受的畫作仍保留" : "本次提交未接受")

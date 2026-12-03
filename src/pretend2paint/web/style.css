@@ -22,7 +22,7 @@ button.primary:disabled { background: #9aa5b5; box-shadow: none; opacity: 1; }
 button.tool { color: #243c65; background: #e7edf6; border: 2px solid transparent; }
 button.tool.active { background: #dbe6ff; border-color: #2457a5; }
 .vote-bar { margin-top: .8rem; }
-#vote-state { font-weight: 650; }
+#vote-state, #drawing-state { font-weight: 650; }
 .gallery figure { padding: .4rem; border: 4px solid transparent; border-radius: .6rem; }
 .gallery figure.choosable canvas { cursor: pointer; }
 .gallery figure.selected { background: #e0e7ff; border-color: #4338ca; }
