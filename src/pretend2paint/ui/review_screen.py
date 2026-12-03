@@ -10,6 +10,7 @@ from pretend2paint.ui.canvas_widget import (
     THEME,
     CountdownBar,
     DrawingPreview,
+    FlatButton,
     bind_hover,
     make_card,
     ui_font,
@@ -133,7 +134,7 @@ class ReviewScreen(tk.Frame):
         )
         self._status_label.pack(anchor="w", pady=(2, 0))
 
-        self._report_button = tk.Button(
+        self._report_button = FlatButton(
             control_bar,
             text="🚨 檢舉違規（畫裡有寫字）",
             font=ui_font(11, "bold"),

@@ -12,6 +12,7 @@ from pretend2paint.ui.canvas_widget import (
     CountdownBar,
     DrawingCanvas,
     DrawingPreview,
+    FlatButton,
     bind_hover,
     make_card,
     ui_font,
@@ -22,7 +23,7 @@ class _DrawingSubmissionScreen(tk.Frame):
     _net_queue: queue.Queue[dict[str, Any]]
     _active_frame: tk.Frame
     _waiting_frame: tk.Frame
-    _submit_btn: tk.Button
+    _submit_btn: FlatButton
     drawing_canvas: DrawingCanvas
     _submit_text: str
     _submit_color: str
@@ -202,7 +203,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         )
         self._stroke_status_label.pack(side="left")
 
-        self._submit_btn = tk.Button(
+        self._submit_btn = FlatButton(
             footer,
             text="送出畫作  ➔",
             font=ui_font(11, "bold"),
@@ -468,7 +469,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         nav_bar = tk.Frame(ref_card, bg=THEME["surface"])
         nav_bar.pack(fill="x")
 
-        self._prev_btn = tk.Button(
+        self._prev_btn = FlatButton(
             nav_bar,
             text="◀ 上一張",
             font=ui_font(10, "bold"),
@@ -486,7 +487,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         self._prev_btn.pack(side="left")
         bind_hover(self._prev_btn, THEME["surface_alt"], THEME["border_light"])
 
-        self._next_btn = tk.Button(
+        self._next_btn = FlatButton(
             nav_bar,
             text="下一張 ▶",
             font=ui_font(10, "bold"),
@@ -538,7 +539,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         )
         self._stroke_label.pack(side="left")
 
-        self._submit_btn = tk.Button(
+        self._submit_btn = FlatButton(
             footer,
             text="送出偽裝畫作  ➔",
             font=ui_font(11, "bold"),

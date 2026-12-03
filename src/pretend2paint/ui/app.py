@@ -26,6 +26,7 @@ from pretend2paint.ui.app_logic import (
     room_lines,
     waiting_text,
 )
+from pretend2paint.ui.canvas_widget import secondary_button
 from pretend2paint.ui.countdown import Countdown
 from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
 from pretend2paint.ui.tk_screens import RoundResultScreen, SpyGuessScreen
@@ -73,7 +74,7 @@ class App:
         bar.pack(side="bottom", fill="x", padx=8, pady=4)
         self._error = tk.Label(bar, fg="red", anchor="w", wraplength=480, justify="left")
         self._error.pack(side="left", fill="x", expand=True)
-        self._leave = tk.Button(bar, text="離開房間", command=self._leave_room)
+        self._leave = secondary_button(bar, "離開房間", self._leave_room)
 
     def _build_screens(self) -> None:
         self._landing_page = tk.Frame(self._body)

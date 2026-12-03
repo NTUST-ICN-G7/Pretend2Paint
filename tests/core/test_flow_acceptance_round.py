@@ -8,12 +8,14 @@ from pretend2paint.common.types import Drawing, Phase, Stroke
 from pretend2paint.core import rules
 from pretend2paint.core.flow import (
     Broadcast,
+    CancelTimer,
     GameServer,
     MessageReceived,
     MessageType,
     PeerLeft,
     Rejected,
     RejectReason,
+    StartTimer,
     TimerFired,
     Unicast,
     drawing_to_payload,
@@ -137,7 +139,13 @@ def test_canvas_receipts_are_scoped_to_sender_and_current_attempt(monkeypatch):
         receipt(pid, 4, RejectReason.WRONG_PHASE.value)
     ]
     assert server._drawings[pid] is stored
-    assert submit(server, spy, kind, drawing=encoded, req=3) == [receipt(spy, 3)]
+    old_timer = server._timer
+    first, cancel, start = submit(server, spy, kind, drawing=encoded, req=3)
+    # 該交的人都交了：倒數縮短成寬限秒數（試玩）
+    assert first == receipt(spy, 3)
+    assert cancel == CancelTimer(old_timer)
+    assert start == StartTimer(server._timer, server._settings.submit_grace_seconds)
+    assert server._timer != old_timer
 
 
 def test_locked_vote_postcommit_leave_and_timeout(monkeypatch):

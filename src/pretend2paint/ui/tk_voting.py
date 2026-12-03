@@ -18,6 +18,7 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from pretend2paint.ui.canvas_widget import primary_button, secondary_button
 from pretend2paint.ui.countdown import Countdown, format_seconds
 from pretend2paint.ui.stroke_canvas import draw_drawing
 from pretend2paint.ui.voting import VoteItem, VoteSelection, VotingModel, voting_model
@@ -32,6 +33,7 @@ BG = "#EEF2F7"
 CARD_BG = "#FFFFFF"
 BORDER = "#CBD5E1"
 SELECTED = "#4F46E5"
+SELECTED_BG = "#E0E7FF"
 MUTED = "#94A3B8"
 
 HEADING_FONT = ("TkDefaultFont", 14, "bold")
@@ -84,11 +86,19 @@ class _Card:
         return "點一下選這張"
 
     def set_selected(self, selected: bool) -> None:
-        """選取中的卡片加粗外框。"""
+        """選取中的卡片：粗外框、整張變色、徽章寫「✓ 已選這張」。"""
+        bg = SELECTED_BG if selected else CARD_BG
         self.frame.config(
+            bg=bg,
             highlightbackground=SELECTED if selected else BORDER,
-            highlightthickness=3 if selected else 2,
+            highlightthickness=4 if selected else 2,
         )
+        self._caption.config(bg=bg, fg=SELECTED if selected else "#0F172A")
+        self._badge.config(bg=bg)
+        if selected:
+            self._badge.config(text="✓ 已選這張", fg=SELECTED, font=LABEL_FONT)
+        else:
+            self._badge.config(font=SMALL_FONT)
 
 
 class VotingScreen(tk.Frame):
@@ -137,11 +147,9 @@ class VotingScreen(tk.Frame):
         self._radio_frame = tk.Frame(self._vote_box, bg=BG)
         self._radio_frame.pack()
         self._actions = tk.Frame(self._vote_box, bg=BG)
-        self._submit_button = tk.Button(
-            self._actions, text="送出投票", width=12, command=self._submit
-        )
-        self._abstain_button = tk.Button(self._actions, text="棄票", width=8, command=self._abstain)
-        self._submit_button.pack(side="left", padx=(0, 6))
+        self._submit_button = primary_button(self._actions, "送出投票", self._submit)
+        self._abstain_button = secondary_button(self._actions, "棄票", self._abstain)
+        self._submit_button.pack(side="left", padx=(0, 8))
         self._abstain_button.pack(side="left")
         self._actions.pack(pady=(PAD, 0))
 

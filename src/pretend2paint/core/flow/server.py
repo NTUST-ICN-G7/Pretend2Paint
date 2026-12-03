@@ -9,6 +9,7 @@
 import logging
 import random
 import unicodedata
+from dataclasses import replace
 from typing import Any
 
 from pretend2paint.common.types import Drawing, Phase, PlayerId
@@ -42,6 +43,22 @@ from pretend2paint.core.rules import demo
 
 MAX_NICKNAME_LENGTH = 16
 logger = logging.getLogger(__name__)
+
+
+PLAYTEST_SCORES = demo.ScoreRules(
+    civilian_hit=2,
+    civilian_hit_spy_lost=3,
+    civilian_per_extra_player=0,
+    spy_escape=5,
+    spy_caught_guess_right=3,
+    spy_caught_guess_wrong=0,
+    spy_tie_right=4,
+    spy_tie_wrong=1,
+)
+"""試玩用分數：拉近一般玩家和間諜的差距，不隨人數放大（原本 Core B 的暫定值差太多）。"""
+
+EARLY_STEP = 1
+"""畫圖階段提早結束時計時器的 step，和原本的計時器區分。"""
 
 
 class GameServer:
@@ -330,6 +347,7 @@ class GameServer:
             return [Unicast(pid, MessageType.ACTION_RESULT, receipt)] if receipt else []
 
         reason = self._submit_drawing(msg)
+        early = reason is None and self._everyone_drew()
         receipt = {
             "req": req,
             "action": MessageType.CANVAS_SNAPSHOT.value,
@@ -339,7 +357,28 @@ class GameServer:
         }
         self._last_req[pid] = req
         self._canvas_receipts[pid] = receipt
-        return [Unicast(pid, MessageType.ACTION_RESULT, receipt)]
+        effects: list[Effect] = [Unicast(pid, MessageType.ACTION_RESULT, receipt)]
+        if early:
+            effects.extend(self._shorten_drawing_timer())
+        return effects
+
+    def _shorten_drawing_timer(self) -> list[Effect]:
+        """該交的人都交了：倒數縮短成寬限秒數，期間重交仍以最後一次為準（試玩：減少空等）。"""
+        old = self._timer
+        if old is None or old.step == EARLY_STEP:
+            return []
+        self._timer = replace(old, step=EARLY_STEP)
+        return [CancelTimer(old), StartTimer(self._timer, self._settings.submit_grace_seconds)]
+
+    def _everyone_drew(self) -> bool:
+        """這個畫圖階段該交畫的人是不是都交了。"""
+        if self._phase is Phase.DRAWING:
+            artists = {pid for pid in self._players if pid != self._spy}
+        elif self._phase is Phase.SPY_ACTION:
+            artists = {self._spy}
+        else:
+            return False
+        return artists <= self._drawings.keys()
 
     def _submit_drawing(self, msg: MessageReceived) -> RejectReason | None:
         pid = msg.sender
@@ -406,7 +445,7 @@ class GameServer:
             safe_author=self._safe,
             ballots=self._ballots,
             guess_correct=correct,
-            rules=demo.ScoreRules(),
+            rules=PLAYTEST_SCORES,
         )
         outcome = {
             demo.VoteStatus.SPY_CAUGHT: "caught",
