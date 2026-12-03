@@ -22,6 +22,12 @@ let issuedAfter = 0;
 let lobbyKey = "";
 let galleryKey = "";
 let resultKey = "";
+let tool = "pen";
+let chosenVote = null;
+const MAX_STROKES = 2000;
+const MAX_POINTS = 5000;
+const GRID_W = 160;
+const GRID_H = 120;
 
 function show(id, yes) { $(id).hidden = !yes; }
 function text(id, value) {
@@ -157,9 +163,92 @@ function canvasPoint(event) {
           clip((event.clientY - rect.top) / rect.height)];
 }
 
+// 水桶填滿：跟電腦版 ui/bucket_fill.py 同一個做法。把畫布切成小格，
+// 找出跟點到的格子同顏色、連在一起的區域，每一列用一條水平線塗滿。
+function rasterize() {
+  const grid = new Array(GRID_W * GRID_H).fill(null);
+  for (const stroke of strokes) {
+    const reach = stroke.width * GRID_W / 2 + 0.35;
+    const pts = stroke.points.map(([x, y]) => [x * GRID_W, y * GRID_H]);
+    const segments = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((q, i) => [pts[i], q]);
+    for (const [[ax, ay], [bx, by]] of segments) {
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const c0 = Math.max(0, Math.floor(Math.min(ax, bx) - reach));
+      const c1 = Math.min(GRID_W - 1, Math.floor(Math.max(ax, bx) + reach));
+      const r0 = Math.max(0, Math.floor(Math.min(ay, by) - reach));
+      const r1 = Math.min(GRID_H - 1, Math.floor(Math.max(ay, by) + reach));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const px = c + 0.5, py = r + 0.5;
+          const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+          const ex = ax + t * dx - px, ey = ay + t * dy - py;
+          if (ex * ex + ey * ey <= reach * reach) grid[r * GRID_W + c] = stroke.color;
+        }
+      }
+    }
+  }
+  return grid;
+}
+
+function bucketFill([x, y], color) {
+  const grid = rasterize();
+  const start = Math.min(GRID_H - 1, Math.floor(y * GRID_H)) * GRID_W +
+    Math.min(GRID_W - 1, Math.floor(x * GRID_W));
+  const target = grid[start];
+  if (target === color) return [];
+  const seen = new Uint8Array(GRID_W * GRID_H);
+  const queue = [start];
+  seen[start] = 1;
+  while (queue.length) {
+    const cell = queue.pop();
+    const r = Math.floor(cell / GRID_W), c = cell % GRID_W;
+    for (const [nr, nc] of [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]) {
+      if (nr < 0 || nr >= GRID_H || nc < 0 || nc >= GRID_W) continue;
+      const next = nr * GRID_W + nc;
+      if (!seen[next] && grid[next] === target) { seen[next] = 1; queue.push(next); }
+    }
+  }
+  const round = (n) => Math.round(n * 10000) / 10000;
+  const rows = [];
+  for (let r = 0; r < GRID_H; r++) {
+    let c = 0;
+    while (c < GRID_W) {
+      if (!seen[r * GRID_W + c]) { c++; continue; }
+      const left = c;
+      while (c < GRID_W && seen[r * GRID_W + c]) c++;
+      const cy = round((r + 0.5) / GRID_H);
+      rows.push({color, width: round(1.15 / GRID_W),
+                 points: [[round((left + 0.5) / GRID_W), cy], [round((c - 0.5) / GRID_W), cy]]});
+    }
+  }
+  return rows;
+}
+
+function setTool(next) {
+  tool = next;
+  $("pen").classList.toggle("active", tool === "pen");
+  $("fill").classList.toggle("active", tool === "fill");
+  $("pen").setAttribute("aria-pressed", tool === "pen");
+  $("fill").setAttribute("aria-pressed", tool === "fill");
+}
+
 board.addEventListener("pointerdown", (event) => {
-  if (!editing() || pointer !== null || strokes.length >= 500 || points >= 5000) return;
+  if (!editing() || pointer !== null || strokes.length >= MAX_STROKES || points >= MAX_POINTS) return;
   event.preventDefault();
+  if (tool === "fill") {
+    const rows = bucketFill(canvasPoint(event), $("ink").value);
+    const used = rows.length * 2;
+    if (!rows.length) return;
+    if (strokes.length + rows.length > MAX_STROKES || points + used > MAX_POINTS) {
+      requestError = "畫面太複雜，這一塊填不下了";
+      render();
+      return;
+    }
+    strokes.push(...rows);
+    points += used;
+    paintBoard();
+    return;
+  }
   pointer = event.pointerId;
   board.setPointerCapture(pointer);
   strokes.push({color: $("ink").value, width: 0.008, points: [canvasPoint(event)]});
@@ -167,7 +256,7 @@ board.addEventListener("pointerdown", (event) => {
   paintBoard();
 });
 board.addEventListener("pointermove", (event) => {
-  if (event.pointerId !== pointer || !editing() || points >= 5000) return;
+  if (event.pointerId !== pointer || !editing() || points >= MAX_POINTS) return;
   event.preventDefault();
   strokes[strokes.length - 1].points.push(canvasPoint(event));
   points += 1;
@@ -188,11 +277,23 @@ function fillPictures(id, items, options = [], safe = null) {
     caption.textContent = item.label + (item.label === safe ? " · 清白畫作" : "") +
       (item.nickname ? " · " + item.nickname + " · " + item.votes + " 票" : "");
     figure.append(canvas, caption);
+    figure.dataset.label = item.label;
     if (options.includes(item.label)) {
-      const vote = document.createElement("button");
-      vote.textContent = "投 " + item.label;
-      vote.addEventListener("click", () => command("vote", {label: item.label}));
-      figure.append(vote);
+      figure.classList.add("choosable");
+      const badge = document.createElement("p");
+      badge.className = "badge";
+      badge.textContent = "✓ 已選這張";
+      const pick = document.createElement("button");
+      pick.className = "secondary pick";
+      pick.textContent = "選 " + item.label;
+      const choose = () => {
+        if (state?.view?.vote_state !== "open") return;
+        chosenVote = item.label;
+        render();
+      };
+      pick.addEventListener("click", choose);
+      canvas.addEventListener("click", choose);
+      figure.append(badge, pick);
     }
     holder.append(figure);
     const responsive = new ResizeObserver(() => {
@@ -247,13 +348,31 @@ function render() {
   if (drawEnabled(view)) paintBoard();
   const showGallery = !!view?.gallery.length && ["voting", "spy_guess"].includes(phase);
   show("gallery", showGallery);
-  show("abstain", showGallery && phase === "voting" && view.vote_state === "open");
+  const voteOpen = showGallery && phase === "voting" && view.vote_state === "open";
+  if (!voteOpen) chosenVote = null;
+  if (chosenVote && !view.vote_options.includes(chosenVote)) chosenVote = null;
+  show("vote-bar", voteOpen);
+  show("abstain", voteOpen);
+  $("cast").disabled = !chosenVote || working;
+  text("cast", chosenVote ? "確定投給 " + chosenVote : "先點一張畫作");
+  text("vote-state", phase !== "voting" || !showGallery ? "" :
+    view.vote_state === "voted" ? "已投給 " + view.my_vote + "，等其他人投票……" :
+    view.vote_state === "abstained" ? "你已棄票，等其他人投票……" :
+    view.vote_state === "open" ? "點一張你覺得是間諜畫的，再按確定投票" : "");
   if (showGallery) {
     const key = JSON.stringify([lastKey, view.gallery, view.vote_options, view.safe_label]);
     if (key !== galleryKey) {
       galleryKey = key;
       fillPictures("pictures", view.gallery, phase === "voting" ? view.vote_options : [],
                    view.safe_label);
+    }
+    const marked = view.vote_state === "voted" ? view.my_vote : chosenVote;
+    for (const figure of $("pictures").children) {
+      figure.classList.toggle("selected", figure.dataset.label === marked);
+      const badge = figure.querySelector(".badge");
+      if (badge) badge.textContent = view.vote_state === "voted" ? "✓ 已投這張" : "✓ 已選這張";
+      const pick = figure.querySelector(".pick");
+      if (pick) pick.hidden = view.vote_state !== "open";
     }
   } else if (galleryKey) {
     $("pictures").replaceChildren();
@@ -304,9 +423,11 @@ function updateTime() {
       if (!pending && !accepted(view)) void submitDrawing(true);
     }
   }
-  const blocked = !!view && view.phase === "spy_action" && remaining === 0 && !view.game_over;
-  show("waiting", blocked || (!!view?.waiting && !view.game_over));
-  text("waiting", blocked ? "試玩版在間諜交畫後等待畫廊收件範圍確認。" : "正在等候下一階段。");
+  const waitingFor = {deal: "正在發題……", drawing: "一般玩家正在畫圖……",
+                      spy_action: "間諜正在畫圖……", review: "正在審查畫作……",
+                      voting: "其他玩家正在投票……", spy_guess: "間諜正在猜答案……"};
+  show("waiting", !!view && (view.waiting || (view.phase === "voting" && !view.gallery.length)) && !view.game_over);
+  text("waiting", waitingFor[view?.phase] || "請稍候……");
 }
 
 function apply(next) {
@@ -396,6 +517,11 @@ $("submit").addEventListener("click", () => submitDrawing());
 $("start").addEventListener("click", () => command("start"));
 $("leave").addEventListener("click", () => command("leave"));
 $("abstain").addEventListener("click", () => command("vote", {label: null}));
+$("cast").addEventListener("click", () => {
+  if (chosenVote) command("vote", {label: chosenVote});
+});
+$("pen").addEventListener("click", () => setTool("pen"));
+$("fill").addEventListener("click", () => setTool("fill"));
 $("next").addEventListener("click", () => command("next"));
 
 async function poll() {

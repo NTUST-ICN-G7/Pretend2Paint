@@ -50,24 +50,30 @@
         <canvas id="reference" class="reference" aria-label="參考畫作" hidden></canvas>
         <canvas id="board" aria-label="作畫畫布"></canvas>
         <div class="row">
-          <label for="ink">筆色</label><input id="ink" type="color" value="#20263a">
-          <button id="clear" class="secondary">清除</button><button id="submit">提交畫作</button>
+          <button id="pen" type="button" class="tool active" aria-pressed="true">✏️ 畫筆</button>
+          <button id="fill" type="button" class="tool" aria-pressed="false">🪣 填滿</button>
+          <label for="ink">顏色</label><input id="ink" type="color" value="#20263a">
+          <button id="clear" class="secondary">清除</button><button id="submit" class="primary">✔ 提交畫作</button>
         </div>
         <p id="drawing-state" aria-live="polite"></p>
       </section>
       <section id="gallery" class="card" hidden>
+        <p id="vote-state" aria-live="polite"></p>
         <div id="pictures" class="gallery"></div>
-        <button id="abstain" class="secondary" hidden>棄票</button>
+        <div id="vote-bar" class="row vote-bar" hidden>
+          <button id="cast" class="primary" disabled>先點一張畫作</button>
+          <button id="abstain" class="secondary" hidden>棄票</button>
+        </div>
       </section>
       <form id="guess" class="card" hidden>
         <label for="word">猜詞</label>
-        <div class="row"><input id="word" maxlength="20" required autocomplete="off"><button>送出</button></div>
+        <div class="row"><input id="word" maxlength="20" required autocomplete="off"><button class="primary">送出答案</button></div>
       </form>
       <section id="result" class="card" hidden>
         <h3 id="summary">本局結果</h3>
         <p id="details"></p><ol id="ranking"></ol>
         <div id="revealed" class="gallery"></div>
-        <button id="next" hidden>下一局</button>
+        <button id="next" class="primary" hidden>下一局</button>
       </section>
       <p id="waiting" class="note" hidden></p>
     </section>
