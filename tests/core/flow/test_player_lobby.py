@@ -5,9 +5,10 @@ from typing import Any
 
 import pytest
 
-from pretend2paint.common.types import Phase
+from pretend2paint.common.types import Drawing, Phase
 from pretend2paint.core.flow import (
     CastVote,
+    Effect,
     GameOver,
     GameOverReason,
     JoinRoom,
@@ -17,6 +18,7 @@ from pretend2paint.core.flow import (
     PlayerEngine,
     RejectReason,
     StartGame,
+    SubmitDrawing,
     Unicast,
     UpdateConfig,
     ViewChanged,
@@ -63,6 +65,100 @@ def errors_of(effects: list[Any]) -> tuple[str, ...]:
     (changed,) = effects
     assert isinstance(changed, ViewChanged)
     return changed.view.errors
+
+
+@pytest.mark.parametrize(
+    "first, latest, reverse",
+    [(True, False, False), (True, False, True), (False, True, False), (True, True, False)],
+)
+def test_canvas_receipt_tracks_acceptance_separately_from_latest_submission(
+    first: bool, latest: bool, reverse: bool
+) -> None:
+    engine = PlayerEngine("p1", SERVER)
+    engine.handle(room_state())
+
+    def enter_drawing(attempt: int) -> None:
+        engine.handle(round_state(attempt_id=attempt))
+        engine.handle(
+            MessageReceived(
+                SERVER,
+                MessageType.DEAL_WORD,
+                {"match_id": "m1", "attempt_id": attempt, "role": "civilian", "text": "cat"},
+            )
+        )
+        engine.handle(round_state(attempt_id=attempt, phase="drawing"))
+
+    def submit(req: int, attempt: int) -> None:
+        changed, sent = engine.handle(SubmitDrawing(Drawing()))
+        assert changed == ViewChanged(engine.view())
+        assert engine.view().drawing_pending == req
+        assert engine.view().drawing_result is None
+        assert sent == Unicast(
+            SERVER,
+            MessageType.CANVAS_SNAPSHOT,
+            {"drawing": {"strokes": []}, "match_id": "m1", "attempt_id": attempt, "req": req},
+        )
+
+    def result(req: int, *, sender: str = SERVER, **fields: Any) -> list[Effect]:
+        return engine.handle(
+            MessageReceived(
+                sender,
+                MessageType.ACTION_RESULT,
+                {
+                    "action": "canvas_snapshot",
+                    "req": req,
+                    "attempt_id": 1,
+                    "accepted": True,
+                    "reason": None,
+                    **fields,
+                },
+            )
+        )
+
+    enter_drawing(1)
+    assert not result(1)  # No pending operation.
+    submit(1, 1)
+    assert not engine.view().my_submitted
+    assert not result(1, sender="other-player")
+    assert not result(1, action="vote")
+    assert not result(1, attempt_id=2)
+    assert not result(1, accepted=False, reason="unknown_reason")
+    assert not result(True)
+    assert not result(3)
+    submit(2, 1)
+    deliveries = [(1, first), (2, latest)]
+    if reverse:
+        deliveries.reverse()
+    accepted_so_far = False
+    expected_pending, expected_result = 2, None
+    for req, accepted in deliveries:
+        fields = {"accepted": accepted, "reason": None if accepted else "bad_payload"}
+        result(req, **fields)
+        accepted_so_far |= accepted
+        if req == 2:
+            expected_pending, expected_result = None, (2, latest)
+        assert engine.view().my_submitted is accepted_so_far
+        assert engine.view().drawing_pending == expected_pending
+        assert engine.view().drawing_result == expected_result
+        assert bool(engine.view().errors) is (expected_result is not None and not latest)
+        recorded = engine.view()
+        assert not result(req, **fields)
+        assert engine.view() is recorded
+
+    submit(3, 1)
+    assert not result(2)
+    engine.handle(round_state(phase="spy_action"))
+    assert not result(3)
+    assert engine.view().my_submitted
+    assert engine.view().drawing_pending is None
+    assert engine.view().drawing_result is None
+    enter_drawing(2)
+    submit(4, 2)
+    assert not result(3, attempt_id=2)
+    assert not result(4)  # Req matches the pending operation, but the attempt differs.
+    assert not engine.view().my_submitted
+    assert result(4, attempt_id=2) == [ViewChanged(engine.view())]
+    assert engine.view().my_submitted
 
 
 # ---- 單元：UI 操作 → 訊息 ----

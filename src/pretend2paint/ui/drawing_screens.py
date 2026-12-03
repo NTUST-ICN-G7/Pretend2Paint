@@ -6,24 +6,117 @@ import queue
 import tkinter as tk
 from typing import Any
 
+from pretend2paint.core.flow import PlayerView
 from pretend2paint.ui.canvas_widget import (
     THEME,
     CountdownBar,
     DrawingCanvas,
     DrawingPreview,
+    FlatButton,
     bind_hover,
     make_card,
     ui_font,
 )
 
 
-class DrawingScreen(tk.Frame):
+class _DrawingSubmissionScreen(tk.Frame):
+    _net_queue: queue.Queue[dict[str, Any]]
+    _active_frame: tk.Frame
+    _waiting_frame: tk.Frame
+    _submit_btn: FlatButton
+    drawing_canvas: DrawingCanvas
+    _submit_text: str
+    _submit_color: str
+    _accepted_title: str
+    _accepted_message: str
+    _authoritative: bool
+
+    def _reset_submission(self, seconds: int) -> None:
+        self._queued = False
+        self._deadline_sent = False
+        self._drawing_open = seconds > 0
+        self._pending: int | None = None
+        self._result: tuple[int, bool] | None = None
+        self._accepted = False
+        self._render_submission()
+
+    def update_submission(self, view: PlayerView, *, drawing_open: bool) -> None:
+        """Render the receipt state for the current drawing screen."""
+        if (view.drawing_pending, view.drawing_result) != (self._pending, self._result):
+            self._queued = False
+        self._pending = view.drawing_pending
+        self._result = view.drawing_result
+        if self._result is not None:
+            self._accepted = self._result[1]
+        elif self._pending is None and view.my_submitted:
+            self._queued = False  # Solo supplies acceptance directly in its PlayerView.
+            self._accepted = True
+        else:
+            self._accepted = False
+        self._drawing_open = drawing_open and not self._deadline_sent
+        self._render_submission()
+
+    def _render_submission(self) -> None:
+        pending = self._queued or self._pending is not None
+        accepted = self._accepted and not pending
+        enabled = self._drawing_open and not (pending or accepted)
+        self.drawing_canvas.set_enabled(enabled)
+        if accepted:
+            self.show_waiting(title=self._accepted_title, message=self._accepted_message)
+            return
+        self._waiting_frame.pack_forget()
+        self._active_frame.pack(fill="both", expand=True)
+        text = self._submit_text if self._drawing_open else "時間到，等待切換……"
+        if pending:
+            text = "送出中，等待房主確認……"
+        elif self._result is not None:
+            text = "畫作提交被拒絕，重試" if enabled else "畫作提交被拒絕"
+        self._submit_btn.configure(
+            state="normal" if enabled else "disabled",
+            bg=THEME[self._submit_color if enabled else "disabled_bg"],
+            text=text,
+        )
+
+    def submit_drawing(self) -> None:
+        """Queue a manual submission during the drawing period."""
+        if self._drawing_open:
+            self._submit()
+            self._render_submission()
+
+    def submit_at_deadline(self) -> None:
+        """Lock editing and allow one automatic submission at the deadline."""
+        if self._deadline_sent:
+            return
+        self._deadline_sent = True
+        self._drawing_open = False
+        self._submit()
+        self._render_submission()
+
+    def _submit(self) -> None:
+        if self._queued or self._pending is not None or self._accepted:
+            return
+        drawing_data = self.drawing_canvas.export_drawing_data()
+        self._net_queue.put({"event": "SUBMIT_DRAWING", "payload": {"drawing_data": drawing_data}})
+        if self._authoritative:
+            self._queued = True
+        else:
+            self._accepted = True  # Standalone widget demo echoes the queue only.
+
+
+class DrawingScreen(_DrawingSubmissionScreen):
     """Civilian drawing phase screen (DRAWING)."""
+
+    _submit_text = "送出畫作  ➔"
+    _submit_color = "primary"
+    _accepted_title = "畫作已送出！"
+    _accepted_message = "正在等待其他玩家完成作畫，請稍候……"
 
     def __init__(
         self,
         master: tk.Misc,
         net_queue: queue.Queue[dict[str, Any]],
+        *,
+        authoritative: bool = False,
     ) -> None:
         super().__init__(master, bg=THEME["bg"], padx=20, pady=14)
         self._net_queue = net_queue
@@ -31,7 +124,7 @@ class DrawingScreen(tk.Frame):
         self._timer_id: str | None = None
         self._total_seconds: int = 60
         self._remaining_seconds: int = 0
-        self._submitted: bool = False
+        self._authoritative = authoritative
 
         self._build_active_view()
         self._build_waiting_view()
@@ -110,7 +203,7 @@ class DrawingScreen(tk.Frame):
         )
         self._stroke_status_label.pack(side="left")
 
-        self._submit_btn = tk.Button(
+        self._submit_btn = FlatButton(
             footer,
             text="送出畫作  ➔",
             font=ui_font(11, "bold"),
@@ -191,7 +284,6 @@ class DrawingScreen(tk.Frame):
     def start(self, payload: dict[str, Any]) -> None:
         """Start Civilian drawing round with hint and countdown."""
         self.stop_timer()
-        self._submitted = False
 
         hint = str(payload.get("hint") or payload.get("topic") or "（未提供題目）")
         time_limit = max(0, int(payload.get("time_limit", 60)))
@@ -200,15 +292,8 @@ class DrawingScreen(tk.Frame):
         self.drawing_canvas.reset_for_new_round()
         self._on_stroke_change(0)
 
-        self._submit_btn.configure(
-            state="normal",
-            bg=THEME["primary"],
-            text="送出畫作  ➔",
-        )
-
-        self._waiting_frame.pack_forget()
-        self._active_frame.pack(fill="both", expand=True)
         self._start_countdown(time_limit)
+        self._reset_submission(time_limit)
 
     def show_waiting(
         self,
@@ -234,13 +319,8 @@ class DrawingScreen(tk.Frame):
         self._remaining_seconds = max(0, self._remaining_seconds - 1)
         self._update_timer_ui()
         if self._remaining_seconds <= 0:
-            if not self._submitted:
-                self.drawing_canvas.set_enabled(False)
-                self._submit_btn.configure(
-                    state="disabled",
-                    bg=THEME["disabled_bg"],
-                    text="時間到，等待切換……",
-                )
+            self._drawing_open = False
+            self._render_submission()
             return
         self._timer_id = self.after(1000, self._tick)
 
@@ -265,23 +345,6 @@ class DrawingScreen(tk.Frame):
         else:
             self._waiting_timer_label.configure(text="等待房主進入下一階段……")
 
-    def submit_drawing(self) -> None:
-        """Export base64 PNG drawing and send SUBMIT_DRAWING to Core via queue."""
-        if self._submitted:
-            return
-        self._submitted = True
-        self.drawing_canvas.set_enabled(False)
-        self._submit_btn.configure(state="disabled", bg=THEME["disabled_bg"])
-
-        drawing_data = self.drawing_canvas.export_drawing_data()
-        self._net_queue.put(
-            {
-                "event": "SUBMIT_DRAWING",
-                "payload": {"drawing_data": drawing_data},
-            }
-        )
-        self.show_waiting()
-
     def stop_timer(self) -> None:
         if self._timer_id is not None:
             self.after_cancel(self._timer_id)
@@ -292,16 +355,23 @@ class DrawingScreen(tk.Frame):
         super().destroy()
 
 
-class SpyDrawingScreen(tk.Frame):
+class SpyDrawingScreen(_DrawingSubmissionScreen):
     """Spy drawing phase screen (SPY_ACTION) with read-only Civilian references.
 
     Strict secrecy rule: never renders any hint/topic/answer text.
     """
 
+    _submit_text = "送出偽裝畫作  ➔"
+    _submit_color = "spy"
+    _accepted_title = "偽裝畫作已送出！"
+    _accepted_message = "正在等待進入下一階段，請保持鎮定……"
+
     def __init__(
         self,
         master: tk.Misc,
         net_queue: queue.Queue[dict[str, Any]],
+        *,
+        authoritative: bool = False,
     ) -> None:
         super().__init__(master, bg=THEME["bg"], padx=18, pady=14)
         self._net_queue = net_queue
@@ -309,7 +379,7 @@ class SpyDrawingScreen(tk.Frame):
         self._timer_id: str | None = None
         self._total_seconds: int = 60
         self._remaining_seconds: int = 0
-        self._submitted: bool = False
+        self._authoritative = authoritative
         self._reference_drawings: list[Any] = []
         self._ref_index: int = 0
 
@@ -399,7 +469,7 @@ class SpyDrawingScreen(tk.Frame):
         nav_bar = tk.Frame(ref_card, bg=THEME["surface"])
         nav_bar.pack(fill="x")
 
-        self._prev_btn = tk.Button(
+        self._prev_btn = FlatButton(
             nav_bar,
             text="◀ 上一張",
             font=ui_font(10, "bold"),
@@ -417,7 +487,7 @@ class SpyDrawingScreen(tk.Frame):
         self._prev_btn.pack(side="left")
         bind_hover(self._prev_btn, THEME["surface_alt"], THEME["border_light"])
 
-        self._next_btn = tk.Button(
+        self._next_btn = FlatButton(
             nav_bar,
             text="下一張 ▶",
             font=ui_font(10, "bold"),
@@ -469,7 +539,7 @@ class SpyDrawingScreen(tk.Frame):
         )
         self._stroke_label.pack(side="left")
 
-        self._submit_btn = tk.Button(
+        self._submit_btn = FlatButton(
             footer,
             text="送出偽裝畫作  ➔",
             font=ui_font(11, "bold"),
@@ -529,7 +599,6 @@ class SpyDrawingScreen(tk.Frame):
     def start(self, payload: dict[str, Any]) -> None:
         """Start Spy drawing phase with reference drawings (never displays answer/hint)."""
         self.stop_timer()
-        self._submitted = False
 
         raw_refs = payload.get("drawings") or payload.get("reference_drawings") or []
         self._reference_drawings = list(raw_refs) if isinstance(raw_refs, list) else []
@@ -538,17 +607,9 @@ class SpyDrawingScreen(tk.Frame):
 
         self.drawing_canvas.reset_for_new_round()
         self._on_stroke_change(0)
-        self._submit_btn.configure(
-            state="normal",
-            bg=THEME["spy"],
-            text="送出偽裝畫作  ➔",
-        )
-
-        self._waiting_frame.pack_forget()
-        self._active_frame.pack(fill="both", expand=True)
-
         time_limit = max(0, int(payload.get("time_limit", 60)))
         self._start_countdown(time_limit)
+        self._reset_submission(time_limit)
 
     def show_waiting(
         self,
@@ -597,13 +658,8 @@ class SpyDrawingScreen(tk.Frame):
         self._remaining_seconds = max(0, self._remaining_seconds - 1)
         self._update_timer_ui()
         if self._remaining_seconds <= 0:
-            if not self._submitted:
-                self.drawing_canvas.set_enabled(False)
-                self._submit_btn.configure(
-                    state="disabled",
-                    bg=THEME["disabled_bg"],
-                    text="時間到，等待切換……",
-                )
+            self._drawing_open = False
+            self._render_submission()
             return
         self._timer_id = self.after(1000, self._tick)
 
@@ -620,25 +676,6 @@ class SpyDrawingScreen(tk.Frame):
             pill_bg, pill_fg = THEME["spy_soft"], THEME["spy_text"]
         self._timer_pill.configure(bg=pill_bg)
         self._timer_label.configure(bg=pill_bg, fg=pill_fg)
-
-    def submit_drawing(self) -> None:
-        if self._submitted:
-            return
-        self._submitted = True
-        self.drawing_canvas.set_enabled(False)
-        self._submit_btn.configure(state="disabled", bg=THEME["disabled_bg"])
-
-        drawing_data = self.drawing_canvas.export_drawing_data()
-        self._net_queue.put(
-            {
-                "event": "SUBMIT_DRAWING",
-                "payload": {"drawing_data": drawing_data},
-            }
-        )
-        self.show_waiting(
-            title="偽裝畫作已送出！",
-            message="正在等待進入下一階段，請保持鎮定……",
-        )
 
     def stop_timer(self) -> None:
         if self._timer_id is not None:

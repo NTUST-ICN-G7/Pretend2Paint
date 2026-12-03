@@ -3,17 +3,31 @@
 只在開房者那台建立，保存所有秘密。輸入事件、輸出 Effect，本身不做任何 I/O。
 開房者自己的操作也是經過他的 PlayerEngine 變成 MessageReceived 才進來，沒有捷徑。
 
-目前完成：大廳（加入、暱稱、設定、開始）。
-下一步：發題之後的流程，需要 B 的 rules（PR #5）合併後接上。
+隔離整合使用 v6 候選結算。公開前的兩種畫廊預設關閉。
 """
 
+import logging
 import random
 import unicodedata
+from dataclasses import replace
 from typing import Any
 
-from pretend2paint.common.types import Phase, PlayerId
-from pretend2paint.core.flow.drawing_codec import PayloadError
-from pretend2paint.core.flow.effects import Broadcast, Effect, Rejected, RejectReason
+from pretend2paint.common.types import Drawing, Phase, PlayerId
+from pretend2paint.core import rules
+from pretend2paint.core.flow.drawing_codec import (
+    PayloadError,
+    drawing_from_payload,
+    drawing_to_payload,
+)
+from pretend2paint.core.flow.effects import (
+    Broadcast,
+    CancelTimer,
+    Effect,
+    Rejected,
+    RejectReason,
+    StartTimer,
+    Unicast,
+)
 from pretend2paint.core.flow.events import (
     Event,
     MessageReceived,
@@ -23,8 +37,28 @@ from pretend2paint.core.flow.events import (
 )
 from pretend2paint.core.flow.messages import Direction, MessageType
 from pretend2paint.core.flow.settings import MAX_PLAYERS, MIN_PLAYERS, LobbySettings
+from pretend2paint.core.flow.timers import TimerId, TimerKind
+from pretend2paint.core.part_b import choose_spy as choose_weighted_spy
+from pretend2paint.core.rules import demo
 
 MAX_NICKNAME_LENGTH = 16
+logger = logging.getLogger(__name__)
+
+
+PLAYTEST_SCORES = demo.ScoreRules(
+    civilian_hit=2,
+    civilian_hit_spy_lost=3,
+    civilian_per_extra_player=0,
+    spy_escape=5,
+    spy_caught_guess_right=3,
+    spy_caught_guess_wrong=0,
+    spy_tie_right=4,
+    spy_tie_wrong=1,
+)
+"""試玩用分數：拉近一般玩家和間諜的差距，不隨人數放大（原本 Core B 的暫定值差太多）。"""
+
+EARLY_STEP = 1
+"""畫圖階段提早結束時計時器的 step，和原本的計時器區分。"""
 
 
 class GameServer:
@@ -35,10 +69,27 @@ class GameServer:
         owner_id: PlayerId,
         rng: random.Random,
         settings: LobbySettings | None = None,
+        *,
+        words: rules.WordBank | None = None,
+        protocol_version: int | None = None,
+        galleries: bool = False,
     ) -> None:
-        # 暫時的簽名：PR #5 合併後改成 (owner_id, config: GameConfig, words: WordBank, rng)
+        self._galleries = galleries
+        """開房者用 --full-round 啟動時才送投票與猜詞畫廊（DESIGN §2.4 尚待組長核准）。"""
+        self._protocol_version = protocol_version
+        self._last_req: dict[PlayerId, int] = {}
+        self._canvas_receipts: dict[PlayerId, dict[str, Any]] = {}
         self._owner = owner_id
         self._rng = rng
+        self._words = words
+        self._used: set[str] = set()
+        self._card: rules.WordCard | None = None
+        self._spy: PlayerId | None = None
+        self._state: demo.MatchState | None = None
+        self._ended = False
+        self._drawings: dict[PlayerId, Drawing] = {}
+        self._ballots: dict[PlayerId, PlayerId | None] = {}
+        self._timer: TimerId | None = None
         self._settings = settings or LobbySettings()
         self._phase = Phase.LOBBY
         self._players: dict[PlayerId, str] = {}
@@ -56,6 +107,9 @@ class GameServer:
                 return self._on_message(event)
             case PeerLeft(player=player):
                 return self._on_peer_left(player)
+            case TimerFired(timer=timer) if timer == self._timer:
+                self._timer = None
+                return self._advance()
             case PeerJoined() | TimerFired():
                 # 連上不代表加入，要等 JOIN_ROOM；大廳沒有計時器
                 return []
@@ -87,12 +141,37 @@ class GameServer:
             return self._on_update_config(msg)
         if kind is MessageType.START_GAME:
             return self._on_start(msg)
-        # 其他遊戲中的操作在之後的 PR 實作；大廳收到一律是階段不對
+        if kind is MessageType.CANVAS_SNAPSHOT:
+            return self._on_canvas_snapshot(msg)
+        if self._state is not None and not self._ended:
+            if not self._is_current_attempt(msg):
+                return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale attempt")]
+            req = msg.payload.get("req")
+            if req is not None:
+                if type(req) is not int or req <= self._last_req.get(msg.sender, 0):
+                    return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale request")]
+                self._last_req[msg.sender] = req
+                self._canvas_receipts.pop(msg.sender, None)
+            return self._action(msg)
         return [_reject(msg, RejectReason.WRONG_PHASE)]
+
+    def _is_current_attempt(self, msg: MessageReceived) -> bool:
+        attempt = msg.payload.get("attempt_id")
+        return (
+            self._match_id is not None
+            and msg.payload.get("match_id") == self._match_id
+            and type(attempt) is int
+            and attempt == self._attempt_id
+        )
 
     # ------------------------------------------------------------------ 大廳
 
     def _on_join(self, msg: MessageReceived) -> list[Effect]:
+        if self._protocol_version is not None and (
+            type(msg.payload.get("protocol_version")) is not int
+            or msg.payload["protocol_version"] != self._protocol_version
+        ):
+            return [_reject(msg, RejectReason.BAD_PAYLOAD, "協定版本不同")]
         if self._phase is not Phase.LOBBY:
             return [_reject(msg, RejectReason.GAME_STARTED)]
         if msg.sender in self._players:
@@ -130,17 +209,332 @@ class GameServer:
         self._attempt_id = 1
         self._round_no = 1
         self._phase = Phase.DEAL
-        # TODO(下一個 PR)：用 B 的 choose_spy / deal_words 發題（單播 DEAL_WORD）、啟動 DEAL 計時器
-        return [self._room_state(), self._round_state()]
+        effects: list[Effect] = [self._room_state(), self._round_state()]
+        if self._words is None:
+            return effects
+        self._state = demo.MatchState(
+            self._match_id,
+            rules.RoundProgress(self._settings.rounds),
+            dict.fromkeys(self._players, 0),
+        )
+        return [effects[0], *self._begin()]
+
+    def _begin(self) -> list[Effect]:
+        players = tuple(self._players)
+        self._state = self._state.begin_attempt(players)
+        self._attempt_id = self._state.progress.current_attempt_id
+        self._round_no = self._state.progress.completed_rounds + 1
+        self._canvas_receipts.clear()
+        self._drawings = {}
+        self._ballots = {}
+        self._spy = choose_weighted_spy(
+            players, self._rng, {pid: self._state.spy_history.get(pid, 0) for pid in players}
+        )
+        effects = self._enter(Phase.DEAL)
+        previous = self._card.answer if self._card is not None else None
+        self._card = self._words.draw(self._rng, self._used, last_answer=previous)
+        for pid, deal in rules.deal_words(players, self._spy, self._card).items():
+            effects.append(
+                Unicast(
+                    pid,
+                    MessageType.DEAL_WORD,
+                    {
+                        "match_id": self._match_id,
+                        "attempt_id": self._attempt_id,
+                        "role": deal.role.value,
+                        "text": deal.text,
+                    },
+                )
+            )
+        return effects
+
+    def _identity(self):
+        return {"match_id": self._match_id, "attempt_id": self._attempt_id}
+
+    def _enter(self, phase: Phase) -> list[Effect]:
+        effects = [CancelTimer(self._timer)] if self._timer else []
+        self._phase = phase
+        self._timer = None
+        effects.append(self._round_state())
+        if phase in self._settings.phase_seconds:
+            drawing = phase in (Phase.DRAWING, Phase.SPY_ACTION)
+            kind = TimerKind.SUBMIT_CLOSE if drawing else TimerKind.PHASE_END
+            self._timer = TimerId(self._attempt_id, self._attempt_id, phase, kind)
+            delay = self._settings.phase_seconds[phase]
+            effects.append(
+                StartTimer(
+                    self._timer, delay + (self._settings.submit_grace_seconds if drawing else 0)
+                )
+            )
+        return effects
+
+    def _advance(self) -> list[Effect]:
+        if self._phase is Phase.DEAL:
+            return self._enter(Phase.DRAWING)
+        if self._phase is Phase.DRAWING:
+            civilians = tuple(pid for pid in self._players if pid != self._spy)
+            self._drawings = rules.complete_drawings(civilians, self._drawings)
+            self._safe = demo.pick_reference(civilians, self._rng)
+            return [
+                *self._enter(Phase.SPY_ACTION),
+                Unicast(
+                    self._spy,
+                    MessageType.SPY_REFERENCE,
+                    {**self._identity(), "drawing": drawing_to_payload(self._drawings[self._safe])},
+                ),
+            ]
+        if self._phase is Phase.SPY_ACTION:
+            self._drawings = rules.complete_drawings(tuple(self._players), self._drawings)
+            if not self._gallery_permitted():
+                return []
+            self._ids = demo.build_anonymity_map({pid: pid for pid in self._players}, self._rng)
+            items = self._gallery_items()
+            return [
+                *self._enter(Phase.VOTING),
+                *(
+                    Unicast(
+                        pid,
+                        MessageType.GALLERY,
+                        {
+                            **self._identity(),
+                            "items": items,
+                            "safe_label": self._ids.drawing_labels[self._safe],
+                            "options": list(self._options(pid)),
+                        },
+                    )
+                    for pid in self._players
+                    if pid != self._spy
+                ),
+            ]
+        if self._phase is Phase.VOTING:
+            return self._end_vote()
+        if self._phase is Phase.SPY_GUESS:
+            return self._settle(None)
+        if self._phase is Phase.REVEAL:
+            effects = self._enter(Phase.ROUND_END)
+            return [*effects, *self._maybe_finish()]
+        return []
+
+    def _gallery_permitted(self) -> bool:
+        """DESIGN §2.4 的兩種畫廊；預設關閉，等組長核准。"""
+        return self._galleries
+
+    def _gallery_items(self):
+        return [
+            {
+                "label": item.label,
+                "drawing": drawing_to_payload(
+                    self._drawings[self._ids.drawing_id_for_label(item.label)]
+                ),
+            }
+            for item in self._ids.public_gallery()
+        ]
+
+    def _options(self, voter):
+        return demo.vote_options(
+            self._ids, voter=voter, spy=self._spy, reference_drawing=self._safe
+        )
+
+    def _on_canvas_snapshot(self, msg: MessageReceived) -> list[Effect]:
+        pid, payload = msg.sender, msg.payload
+        req = payload.get("req")
+        last_req = self._last_req.get(pid, 0)
+        if not self._is_current_attempt(msg) or type(req) is not int or req < 1 or req < last_req:
+            logger.debug("drop canvas snapshot from %s: invalid or stale request", pid)
+            return []
+        if req == last_req:
+            receipt = self._canvas_receipts.get(pid)
+            return [Unicast(pid, MessageType.ACTION_RESULT, receipt)] if receipt else []
+
+        reason = self._submit_drawing(msg)
+        early = reason is None and self._everyone_drew()
+        receipt = {
+            "req": req,
+            "action": MessageType.CANVAS_SNAPSHOT.value,
+            "accepted": reason is None,
+            "reason": reason.value if reason is not None else None,
+            "attempt_id": self._attempt_id,
+        }
+        self._last_req[pid] = req
+        self._canvas_receipts[pid] = receipt
+        effects: list[Effect] = [Unicast(pid, MessageType.ACTION_RESULT, receipt)]
+        if early:
+            effects.extend(self._shorten_drawing_timer())
+        return effects
+
+    def _shorten_drawing_timer(self) -> list[Effect]:
+        """該交的人都交了：倒數縮短成寬限秒數，期間重交仍以最後一次為準（試玩：減少空等）。"""
+        old = self._timer
+        if old is None or old.step == EARLY_STEP:
+            return []
+        self._timer = replace(old, step=EARLY_STEP)
+        return [CancelTimer(old), StartTimer(self._timer, self._settings.submit_grace_seconds)]
+
+    def _everyone_drew(self) -> bool:
+        """這個畫圖階段該交畫的人是不是都交了。"""
+        if self._phase is Phase.DRAWING:
+            artists = {pid for pid in self._players if pid != self._spy}
+        elif self._phase is Phase.SPY_ACTION:
+            artists = {self._spy}
+        else:
+            return False
+        return artists <= self._drawings.keys()
+
+    def _submit_drawing(self, msg: MessageReceived) -> RejectReason | None:
+        pid = msg.sender
+        if (
+            self._ended
+            or self._timer is None
+            or self._phase is not (Phase.SPY_ACTION if pid == self._spy else Phase.DRAWING)
+        ):
+            return RejectReason.WRONG_PHASE
+        try:
+            self._drawings[pid] = drawing_from_payload(msg.payload.get("drawing"))
+        except PayloadError:
+            return RejectReason.BAD_PAYLOAD
+        return None
+
+    def _action(self, msg: MessageReceived) -> list[Effect]:
+        kind, pid, payload = msg.message_type, msg.sender, msg.payload
+        if kind is MessageType.VOTE and self._phase is Phase.VOTING and pid != self._spy:
+            if pid in self._ballots or "label" not in payload:
+                return [_reject(msg, RejectReason.BAD_PAYLOAD)]
+            label = payload["label"]
+            if label is not None and label not in self._options(pid):
+                return [_reject(msg, RejectReason.BAD_PAYLOAD)]
+            self._ballots[pid] = None if label is None else self._ids.author_for_label(label)
+            return self._end_vote() if len(self._ballots) == len(self._players) - 1 else []
+        if kind is MessageType.SPY_GUESS and self._phase is Phase.SPY_GUESS and pid == self._spy:
+            text = payload.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text.strip()) > 20:
+                return [_reject(msg, RejectReason.BAD_PAYLOAD)]
+            return self._settle(text)
+        if kind is MessageType.NEXT_ROUND and self._phase is Phase.ROUND_END:
+            return self._begin() if pid == self._owner else [_reject(msg, RejectReason.NOT_OWNER)]
+        return [_reject(msg, RejectReason.WRONG_PHASE)]
+
+    def _end_vote(self):
+        self._vote = demo.resolve_ballots(
+            tuple(self._players), self._spy, self._safe, self._ballots
+        )
+        effects = [
+            Broadcast(
+                MessageType.VOTE_RESULT, {**self._identity(), "status": self._vote.status.value}
+            )
+        ]
+        if demo.guess_required(self._vote):
+            return [
+                *effects,
+                *self._enter(Phase.SPY_GUESS),
+                Unicast(
+                    self._spy,
+                    MessageType.SPY_GALLERY,
+                    {**self._identity(), "items": self._gallery_items()},
+                ),
+            ]
+        return [*effects, *self._settle(None)]
+
+    def _settle(self, guess):
+        correct = (
+            rules.is_correct_guess(guess, self._card) if demo.guess_required(self._vote) else None
+        )
+        result = demo.settle_round(
+            state=self._state,
+            **self._identity(),
+            spy=self._spy,
+            safe_author=self._safe,
+            ballots=self._ballots,
+            guess_correct=correct,
+            rules=PLAYTEST_SCORES,
+        )
+        outcome = {
+            demo.VoteStatus.SPY_CAUGHT: "caught",
+            demo.VoteStatus.SPY_ESCAPED: "escaped",
+            demo.VoteStatus.TIE: "tie",
+        }[self._vote.status]
+        drawings = []
+        for item in self._gallery_items():
+            author = self._ids.author_for_label(item["label"])
+            drawings.append(
+                {
+                    "drawing_index": int(item["label"][1:]),
+                    "author_name": self._players[author],
+                    "drawing": item["drawing"],
+                    "marked": author == self._safe,
+                    "flagged": False,
+                    "votes": sum(target == author for target in self._ballots.values()),
+                }
+            )
+        return self._publish(
+            result,
+            outcome=outcome,
+            spy=self._spy,
+            answer=self._card.answer,
+            hint=self._card.hint,
+            spy_guess=guess,
+            guess_correct=correct,
+            drawings=drawings,
+            void_reason=None,
+        )
+
+    def _publish(self, result, **details):
+        self._state = result.state
+        packet = {
+            **self._identity(),
+            **details,
+            "deltas": dict(result.delta),
+            "completed_rounds": self._state.progress.completed_rounds,
+            "scores": dict(self._state.scores),
+        }
+        return [*self._enter(Phase.REVEAL), Broadcast(MessageType.ROUND_RESULT, packet)]
+
+    def _maybe_finish(self):
+        if self._ended:
+            return []
+        if not self._state.progress.finished and len(self._players) >= MIN_PLAYERS:
+            return []
+        self._ended = True
+        board = {pid: self._state.scores[pid] for pid in self._players}
+        ranking = [
+            {"player_id": pid, "score": score, "rank": rank}
+            for pid, score, rank in rules.rank_with_ties(board)
+        ]
+        return [
+            Broadcast(
+                MessageType.GAME_OVER,
+                {
+                    "reason": "finished" if self._state.progress.finished else "not_enough_players",
+                    "ranking": ranking,
+                },
+            )
+        ]
 
     def _on_peer_left(self, player: PlayerId) -> list[Effect]:
-        if player not in self._players:
+        if player not in self._players or self._ended:
             return []
         if self._phase is Phase.LOBBY:
             del self._players[player]
             return [self._room_state()]
-        # TODO(斷線 PR)：遊戲中斷線 → 提交點之前作廢、之後下一局前移除（DESIGN 第 11 節）
-        return []
+        if self._state is None:
+            return []
+        self._last_req.pop(player, None)
+        self._canvas_receipts.pop(player, None)
+        effects = []
+        if self._state.players:
+            result = demo.settle_void_disconnect(state=self._state, **self._identity())
+            effects = self._publish(
+                result,
+                outcome="void",
+                spy=None,
+                answer=None,
+                void_reason="disconnect",
+                removed_players=[player],
+            )
+        del self._players[player]
+        effects.append(self._room_state())
+        if self._phase is Phase.ROUND_END:
+            effects.extend(self._maybe_finish())
+        return effects
 
     # ------------------------------------------------------------------ 工具
 

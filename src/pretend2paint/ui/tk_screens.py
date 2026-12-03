@@ -17,6 +17,7 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from pretend2paint.ui.canvas_widget import primary_button, secondary_button
 from pretend2paint.ui.countdown import Countdown, format_seconds
 from pretend2paint.ui.round_result import format_delta, format_total, round_result_model
 from pretend2paint.ui.spy_guess import GuessState, normalize_guess, spy_guess_model
@@ -51,7 +52,7 @@ class SpyGuessScreen(tk.Frame):
         self._entry = tk.Entry(self, textvariable=self._entry_var, width=24)
         self._entry.bind("<Return>", lambda _event: self._submit())
         self._error = tk.Label(self, fg="red")
-        self._button = tk.Button(self, text="送出答案", command=self._submit)
+        self._button = primary_button(self, "送出答案", self._submit)
 
         for widget in (self._message, self._hint, self._timer, self._entry, self._button):
             widget.pack(pady=4)
@@ -134,7 +135,7 @@ class RoundResultScreen(tk.Frame):
         self._on_next_round = on_next_round
         self._body = tk.Frame(self)
         self._body.pack(fill="both", expand=True)
-        tk.Button(self, text="離開房間", command=self._on_leave).pack(pady=(PAD, 0))
+        secondary_button(self, "離開房間", self._on_leave).pack(pady=(PAD, 0))
 
     def show(self, view: Any) -> None:
         """依照新的 ``PlayerView`` 重畫。"""
@@ -189,7 +190,7 @@ class RoundResultScreen(tk.Frame):
                     [(str(rank), name, str(score)) for rank, name, score in model.ranking],
                 )
         elif model.can_next_round:
-            tk.Button(body, text="下一局", command=self._on_next_round).pack(pady=(PAD, 0))
+            primary_button(body, "下一局", self._on_next_round).pack(pady=(PAD, 0))
         else:
             tk.Label(body, text="等待房主開始下一局……").pack(pady=(PAD, 0))
 

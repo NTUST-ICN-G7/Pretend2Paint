@@ -43,6 +43,7 @@ class MessageType(StrEnum):
     REVEAL_ALL = "reveal_all"
     ROUND_RESULT = "round_result"
     GAME_OVER = "game_over"
+    ACTION_RESULT = "action_result"
 
     @property
     def direction(self) -> Direction:

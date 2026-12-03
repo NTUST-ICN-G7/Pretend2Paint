@@ -7,7 +7,7 @@ from typing import Any
 
 from pretend2paint.common.types import Drawing, Stroke
 
-MAX_STROKES = 500
+MAX_STROKES = 2000
 MAX_POINTS = 5000
 """整張畫所有筆畫加起來的點數上限，防止超大封包。"""
 _COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
