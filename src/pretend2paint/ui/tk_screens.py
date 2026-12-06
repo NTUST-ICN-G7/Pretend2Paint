@@ -234,8 +234,10 @@ class RoundResultScreen(tk.Frame):
             if value:
                 row = tk.Frame(facts, bg=COLORS["surface"])
                 row.pack(fill="x")
-                label(row, name, "caption", fg=COLORS["text_secondary"]).pack(side="left")
-                label(row, value, "body_bold").pack(side="right")
+                label(row, name, "caption", fg=COLORS["text_secondary"]).pack(
+                    side="left", anchor="n"
+                )
+                label(row, value, "body_bold", wraplength=150, justify="right").pack(side="right")
 
         if model.spy_guess is not None:
             guess = tk.Frame(body, bg=fill)

@@ -8,7 +8,6 @@ import queue
 import tkinter as tk
 from collections.abc import Callable
 from math import ceil
-from tkinter import ttk
 from typing import Any
 
 from pretend2paint.common.app import LeaveRoom
@@ -26,12 +25,12 @@ from pretend2paint.ui.app_logic import (
     room_code,
     waiting_text,
 )
-from pretend2paint.ui.canvas_widget import secondary_button
 from pretend2paint.ui.countdown import Countdown
 from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
-from pretend2paint.ui.theme import COLORS, font
+from pretend2paint.ui.theme import COLORS, PillButton, font
 from pretend2paint.ui.tk_screens import RoundResultScreen, SpyGuessScreen
 from pretend2paint.ui.tk_voting import VotingScreen
+from pretend2paint.ui.waiting_screen import WaitingScreen
 
 logger = logging.getLogger(__name__)
 
@@ -86,13 +85,13 @@ class App:
             justify="left",
         )
         self._error.pack(side="left", fill="x", expand=True)
-        self._leave = secondary_button(bar, "離開房間", self._leave_room)
+        self._leave = PillButton(bar, "⏏  離開房間", self._leave_room, variant="ghost", size="sm")
 
     def _build_screens(self) -> None:
         self._landing_page = _LandingScreen(self._body, self._adapter)  # type: ignore[arg-type]
         self._lobby_page = tk.Frame(self._body, bg=COLORS["bg"])
-        self._role_page = tk.Frame(self._body)
-        self._waiting = ttk.Label(self._body, padding=60, font=("TkDefaultFont", 16))
+        self._role_page = tk.Frame(self._body, bg=COLORS["bg"])
+        self._waiting = WaitingScreen(self._body)
         self._drawing = DrawingScreen(self._body, self._adapter, authoritative=True)  # type: ignore[arg-type]
         self._spy_drawing = SpyDrawingScreen(self._body, self._adapter, authoritative=True)  # type: ignore[arg-type]
         self._voting = VotingScreen(
@@ -157,7 +156,7 @@ class App:
             self._landing_page.set_rooms(room_choices(state.rooms))
             self._switch(self._landing_page)
         elif screen is Screen.WAITING or state.view is None:
-            self._waiting.config(text=waiting_text(state.view))
+            self._waiting.set_text(waiting_text(state.view))
             self._switch(self._waiting)
         else:
             page, show = self._pages[screen]

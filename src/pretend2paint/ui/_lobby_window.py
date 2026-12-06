@@ -32,6 +32,8 @@ from pretend2paint.ui.theme import (
 )
 
 TILE_W, TILE_H = 124, 150
+COMPACT_W, COMPACT_H = 172, 56
+COMPACT_COLUMNS = 3
 AVATAR_COLORS = (
     COLORS["primary"],
     COLORS["accent"],
@@ -65,7 +67,7 @@ class _LobbyScreen(tk.Frame):
         host_ips: Sequence[str] = (),
         can_start: bool = True,
     ) -> None:
-        super().__init__(parent, bg=COLORS["bg"], padx=SPACE["lg"], pady=SPACE["lg"])
+        super().__init__(parent, bg=COLORS["bg"], padx=SPACE["lg"], pady=SPACE["md"])
         self._ui_to_core = ui_to_core
         self._info = info or _LobbyInfo()
         self._players = players
@@ -124,12 +126,10 @@ class _LobbyScreen(tk.Frame):
         )
         for icon, name, value in rows:
             row = tk.Frame(body, bg=COLORS["surface"])
-            row.pack(fill="x", pady=5)
-            label(row, icon, "heading").pack(side="left", padx=(0, SPACE["sm"]))
-            text = tk.Frame(row, bg=COLORS["surface"])
-            text.pack(side="left")
-            label(text, name, "caption", fg=COLORS["text_secondary"]).pack(anchor="w")
-            label(text, value, "body_bold").pack(anchor="w")
+            row.pack(fill="x", pady=3)
+            label(row, icon, "body").pack(side="left", padx=(0, SPACE["sm"]))
+            label(row, name, "body", fg=COLORS["text_secondary"]).pack(side="left")
+            label(row, value, "body_bold").pack(side="right", padx=(SPACE["md"], 0))
 
         if host_ips:
             tip = tk.Frame(body, bg=COLORS["surface_alt"], padx=12, pady=10)
@@ -157,10 +157,13 @@ class _LobbyScreen(tk.Frame):
         grid = tk.Frame(body, bg=COLORS["surface"])
         grid.pack(pady=SPACE["md"])
         slots = _slot_count(len(self._players), self._info)
+        compact = slots > 2 * GRID_COLUMNS  # 三排大卡片放不下，改成橫式小卡片
+        columns = COMPACT_COLUMNS if compact else GRID_COLUMNS
         for index in range(slots):
             player = self._players[index] if index < len(self._players) else None
-            tile = self._tile(grid, player, index)
-            tile.grid(row=index // GRID_COLUMNS, column=index % GRID_COLUMNS, padx=5, pady=5)
+            make = self._compact_tile if compact else self._tile
+            tile = make(grid, player, index)
+            tile.grid(row=index // columns, column=index % columns, padx=5, pady=5)
 
         footer = tk.Frame(body, bg=COLORS["surface"])
         footer.pack(fill="x", side="bottom")
@@ -216,6 +219,34 @@ class _LobbyScreen(tk.Frame):
         tag = "你" if player.is_me else "房主" if player.is_host else ""
         if tag:
             tile.create_text(cx, 136, text=tag, font=font("caption"),
+                             fill=COLORS["primary_text"])  # fmt: skip
+        return tile
+
+    def _compact_tile(self, parent: tk.Frame, player: _LobbyPlayer | None, index: int) -> tk.Canvas:
+        """人多時用的橫式小卡片：左邊頭像，右邊名字。"""
+        w, h = COMPACT_W, COMPACT_H
+        tile = tk.Canvas(parent, width=w, height=h, bg=COLORS["surface"],
+                         highlightthickness=0, bd=0)  # fmt: skip
+        if player is None:
+            rounded_rect(tile, 2, 2, w - 2, h - 2, 14, fill=COLORS["surface_alt"],
+                         outline=COLORS["border"], width=2, dash=(6, 4))  # fmt: skip
+            tile.create_text(w / 2, h / 2, text="等待中…", font=font("caption"),
+                             fill=COLORS["text_muted"])  # fmt: skip
+            return tile
+        fill = COLORS["primary_soft"] if player.is_me else COLORS["surface"]
+        edge = COLORS["primary"] if player.is_me else COLORS["border"]
+        rounded_rect(tile, 2, 2, w - 2, h - 2, 14, fill=fill, outline=edge, width=2)
+        color = AVATAR_COLORS[index % len(AVATAR_COLORS)]
+        tile.create_oval(10, 9, 48, 47, fill=color, outline="#FFFFFF", width=3)
+        tile.create_text(29, 28, text=_avatar_letter(player.name),
+                         font=(font("title")[0], 16, "bold"), fill="#FFFFFF")  # fmt: skip
+        name = player.name if len(player.name) <= 6 else player.name[:5] + "…"
+        crown = "👑 " if player.is_host else ""
+        tile.create_text(58, 20, text=crown + name, anchor="w", font=font("body_bold"),
+                         fill=COLORS["text"])  # fmt: skip
+        tag = "你" if player.is_me else "房主" if player.is_host else ""
+        if tag:
+            tile.create_text(58, 40, text=tag, anchor="w", font=font("caption"),
                              fill=COLORS["primary_text"])  # fmt: skip
         return tile
 

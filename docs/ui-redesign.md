@@ -28,7 +28,7 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
 | 審查（目前未啟用） | `review_screen.py` | B | — |
 | 投票 | `tk_voting.py`、`voting.py` | C | `CastVote` |
 | 間諜猜詞、結算 | `tk_screens.py`、`spy_guess.py`、`round_result.py` | D | `GuessWord`、`NextRound` |
-| 等待、錯誤列、離開 | `app.py` | 主程式 | `LeaveRoom` |
+| 等待、錯誤列、離開 | `app.py`、`waiting_screen.py` | 主程式 | `LeaveRoom` |
 
 ## 3. 可以安全修改的地方
 
@@ -88,6 +88,12 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
    - 黃色「下一局」（只有房主、等待階段結束後）與「離開房間」／「回主選單」。
    - 間諜猜詞畫面同風格：珊瑚橘標題列與倒數、提示卡、大輸入框、「送出答案」。
 
+6. **整合** ✅
+   - 角色與題目畫面：回合膠囊、角色圓章（一般玩家天空藍 🎨／間諜珊瑚橘 🕵️）、題目或提示卡、一句玩法提示。
+   - 等待畫面 `waiting_screen.py`：置中卡片、三色跳動圓點；「你的題目／你的提示」放在下面的淡色卡。
+   - 底部「離開房間」改成 `PillButton`。
+   - Lobby 超過 8 格時改成橫式小卡片（3 欄），10 人也放得下。
+
 ## 7. 驗收方式
 
 - 每頁都要確認：
@@ -95,3 +101,38 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
   - 完整玩一局，四人以上，含平板。
   - 視窗縮到最小 960×660 不跑版。
 - 不新增任何套件。
+
+## 8. 完成報告
+
+### 改了哪些檔案
+
+| 檔案 | 改了什麼 |
+| :--- | :--- |
+| `ui/theme.py`（新） | 顏色、字級、間距；`PillButton`、`RoundedCard`、`header_bar`、`styled_entry`、`label` |
+| `ui/waiting_screen.py`（新） | 等待畫面 |
+| `ui/_landing_window.py` | Main Menu：背景、Logo、建立／加入、附近的房間 |
+| `ui/_lobby_window.py`、`ui/_lobby.py` | 房間資訊卡、玩家卡片格；新增 `_LobbyInfo` 等純邏輯（有測試） |
+| `ui/_role_prompt_window.py` | 角色與題目畫面 |
+| `ui/canvas_widget.py`、`ui/drawing_screens.py` | 畫布放大、直式工具列、色盤卡、題目卡、倒數 |
+| `ui/tk_voting.py` | 畫作卡片格、選取框、投票／棄票按鈕 |
+| `ui/tk_screens.py` | 間諜猜詞、回合結算、最終排名 |
+| `ui/app.py`、`ui/app_logic.py` | 視窗大小、主題色、等待文字附題目、`RoomChoice` |
+
+**沒有改**：`core/`、`streaming/`、`p2p/`、`runtime/`、`web/`、封包格式、`PlayerView`、各畫面的建構參數與 callback。沒有新增任何套件。
+
+### 測試
+
+- `ruff check`、`ruff format --check`、`lint-imports`、`scripts/agent_workspace.py check` 全過。
+- `pytest`：766 個通過（新增 Lobby、等待文字、房間列表的測試）。
+  - `tests/web/test_lan.py` 在 macOS 要把 `127.0.0.1` 換成本機區網 IP 才會過；這和視覺升級無關（沒改這次的分支時結果相同）。
+- 真實網路完整一局（1 個視窗＋3 個 bot 程式，視窗縮到最小 960×660）：
+  Main Menu → Lobby → 角色 → 畫圖／間諜畫圖 → 等待 → 投票 → 間諜猜詞 → 結算 → 下一局，
+  也測過「間諜潛伏成功」「被抓猜錯」「人數不足提前結束（排名）」。
+- 每個畫面在最小視窗下量過需要的大小，都沒有超出（Lobby 1～10 人、結算 10 人、投票 10 張）。
+
+### 已知問題與後續
+
+- 網頁／iPad 版（`web/`）還是舊樣式，之後可以照同一組顏色改 `web/style.css`。
+- 還沒在多台真的電腦上同時玩過這個分支。
+- 開 PR 前要先告訴 A（Landing、Lobby、角色）、B（畫圖）、C（投票），因為改到他們的檔案。
+- 自動測試看不到畫面長相，外觀要靠人眼確認。
