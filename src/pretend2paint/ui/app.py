@@ -14,7 +14,7 @@ from typing import Any
 from pretend2paint.common.app import LeaveRoom
 from pretend2paint.core.flow import CastVote, GuessWord, NextRound, PlayerView
 from pretend2paint.ui._landing_window import _LandingScreen
-from pretend2paint.ui._lobby import _LobbyPlayer
+from pretend2paint.ui._lobby import _lobby_info, _LobbyPlayer
 from pretend2paint.ui._lobby_window import _LobbyScreen
 from pretend2paint.ui._role_prompt_window import _RolePromptScreen
 from pretend2paint.ui.app_logic import (
@@ -90,7 +90,7 @@ class App:
 
     def _build_screens(self) -> None:
         self._landing_page = _LandingScreen(self._body, self._adapter)  # type: ignore[arg-type]
-        self._lobby_page = tk.Frame(self._body)
+        self._lobby_page = tk.Frame(self._body, bg=COLORS["bg"])
         self._role_page = tk.Frame(self._body)
         self._waiting = ttk.Label(self._body, padding=60, font=("TkDefaultFont", 16))
         self._drawing = DrawingScreen(self._body, self._adapter, authoritative=True)  # type: ignore[arg-type]
@@ -177,22 +177,25 @@ class App:
     def _show_lobby(self, view: PlayerView) -> None:
         room = self.state.room
         assert room is not None
-        key = (room.room_id, view.players, view.is_owner)
+        key = (room.room_id, view.players, view.is_owner, view.settings, view.can_start)
         if self._started.get(Screen.LOBBY) == key:
             return
         self._started[Screen.LOBBY] = key
         _clear(self._lobby_page)
+        players = [
+            _LobbyPlayer(p.nickname, p.id == self.state.host_id, p.id == room.my_id)
+            for p in view.players
+        ]
         _LobbyScreen(
             self._lobby_page,
             self._adapter,  # type: ignore[arg-type]
             room_id=room_code(room.room_id),
-            players=[_LobbyPlayer(p.nickname, p.id == self.state.host_id) for p in view.players],
+            players=players,
             is_current_player_host=view.is_owner,
+            info=_lobby_info(view.settings),
+            host_ips=room.local_ips if room.is_owner else (),
+            can_start=view.can_start,
         ).pack(fill="both", expand=True)
-        if room.is_owner and room.local_ips:
-            tk.Label(
-                self._lobby_page, text="別人可以輸入你的 IP 加入：" + "、".join(room.local_ips)
-            ).pack(pady=(0, 12))
 
     def _show_role(self, view: PlayerView) -> None:
         key = (view.attempt_id, view.my_role, view.my_text)
