@@ -49,17 +49,17 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
 
 | 用途 | 顏色 |
 | :--- | :--- |
-| Primary 藍紫（主要動作、標題列） | `#5B4CF0` |
+| Primary 天空藍（主要動作、標題列） | `#2EA8F0` |
 | Secondary 黃（開始遊戲、完成） | `#FFC93C` |
 | Accent 珊瑚橘（強調、間諜揭曉） | `#FF7A59` |
-| 背景 淡紫 | `#F3F1FF` |
-| 文字 | `#1E1B3A`，次要 `#5A5679` |
+| 背景 淡藍 | `#EEF8FF` |
+| 文字 | `#16293A`，次要 `#4F6577` |
 | Success／Warning／Error | `#22B07D`／`#F59E0B`／`#E5484D` |
 
 - **字級**：display 40、title 24、heading 18、body 14、caption 12（PingFang TC／微軟正黑體／Noto Sans CJK）。
 - **間距**：4／8／16／24／40。圓角 10／16／22。
 - **按鈕** `PillButton`：膠囊形、下方 4 px 立體陰影；有滑過、按下、停用狀態；尺寸 lg 58／md 46／sm 34 px 高。
-  - `primary`：最主要的一個動作。
+  - `primary`（天空藍）：最主要的一個動作。
   - `secondary`：派對感的推進動作（開始遊戲、完成）。
   - `accent`：強調。
   - `ghost`：次要。
@@ -79,7 +79,7 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
    - 畫布置中放大；左側直式工具列（畫筆、填滿、橡皮擦、復原、清除）。
    - 右側題目卡與色盤；倒數膠囊；黃色「完成」。
 4. **Voting**
-   - 畫作卡片格；選取時加藍紫框與勾勾；底部「投票」主按鈕與棄票。
+   - 畫作卡片格；選取時加天空藍框與勾勾；底部「投票」主按鈕與棄票。
 5. **Result**
    - 「間諜是…」揭曉卡（珊瑚橘）、排名表加獎牌。
    - 「下一局」與「回主選單」。

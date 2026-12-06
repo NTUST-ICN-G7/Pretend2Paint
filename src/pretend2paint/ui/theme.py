@@ -19,11 +19,11 @@ from typing import Any
 
 COLORS: dict[str, str] = {
     # 品牌色
-    "primary": "#5B4CF0",  # 藍紫：主要動作、標題列
-    "primary_hover": "#4A3BDB",
-    "primary_shadow": "#3B2FB0",
-    "primary_soft": "#ECEAFF",
-    "primary_text": "#3A2DB8",
+    "primary": "#2EA8F0",  # 天空藍：主要動作、標題列
+    "primary_hover": "#1A93DB",
+    "primary_shadow": "#1474B0",
+    "primary_soft": "#E3F4FF",
+    "primary_text": "#0F6AA8",
     "secondary": "#FFC93C",  # 黃：開始遊戲、完成等「派對感」動作
     "secondary_hover": "#FFBB12",
     "secondary_shadow": "#D99A00",
@@ -33,17 +33,17 @@ COLORS: dict[str, str] = {
     "accent_shadow": "#C9472A",
     "accent_soft": "#FFE9E2",
     # 背景與表面
-    "bg": "#F3F1FF",  # 柔和的淡紫背景
-    "bg_blob_1": "#E4E0FF",
+    "bg": "#EEF8FF",  # 柔和的淡藍背景
+    "bg_blob_1": "#D6EFFF",
     "bg_blob_2": "#FFF1C9",
     "bg_blob_3": "#FFE1D8",
     "surface": "#FFFFFF",
-    "surface_alt": "#F7F6FD",
-    "border": "#DAD6F2",
+    "surface_alt": "#F5FAFE",
+    "border": "#CFE6F5",
     # 文字
-    "text": "#1E1B3A",
-    "text_secondary": "#5A5679",
-    "text_muted": "#9A97B5",
+    "text": "#16293A",
+    "text_secondary": "#4F6577",
+    "text_muted": "#93A6B5",
     "text_on_primary": "#FFFFFF",
     # 狀態
     "success": "#22B07D",
@@ -53,9 +53,9 @@ COLORS: dict[str, str] = {
     "error": "#E5484D",
     "error_soft": "#FDE4E4",
     # 停用
-    "disabled": "#D9D7E6",
-    "disabled_shadow": "#BEBBD0",
-    "disabled_text": "#8C89A6",
+    "disabled": "#D5DEE6",
+    "disabled_shadow": "#B8C5D0",
+    "disabled_text": "#8496A6",
 }
 
 # ---------------------------------------------------------------- 字體與間距
@@ -161,7 +161,7 @@ class PillButton(tk.Canvas):
 
     參數與 ``FlatButton`` 類似：``command``、``invoke()``、``configure(state=, text=)``。
 
-    :param variant: ``primary``（藍紫）、``secondary``（黃）、``accent``（珊瑚橘）、``ghost``（白底）。
+    :param variant: ``primary``（天空藍）、``secondary``（黃）、``accent``（珊瑚橘）、``ghost``（白底）。
     :param size: ``lg``、``md``、``sm``。
     :param width: 固定寬度（像素）；不給就依文字長度。
     """
