@@ -22,13 +22,14 @@ from pretend2paint.ui.app_logic import (
     EventAdapter,
     Screen,
     drawing_to_canvas,
+    room_choices,
     room_code,
-    room_lines,
     waiting_text,
 )
 from pretend2paint.ui.canvas_widget import secondary_button
 from pretend2paint.ui.countdown import Countdown
 from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
+from pretend2paint.ui.theme import COLORS, font
 from pretend2paint.ui.tk_screens import RoundResultScreen, SpyGuessScreen
 from pretend2paint.ui.tk_voting import VotingScreen
 
@@ -60,7 +61,10 @@ class App:
         force_light(root)
         root.title("Pretend2Paint")
         root.protocol("WM_DELETE_WINDOW", root.destroy)
-        self._body = tk.Frame(root)
+        root.geometry("1100x760")
+        root.minsize(960, 660)
+        root.configure(bg=COLORS["bg"])
+        self._body = tk.Frame(root, bg=COLORS["bg"])
         self._body.pack(fill="both", expand=True)
         self._build_bar()
         self._build_screens()
@@ -70,17 +74,22 @@ class App:
     # ---------------------------------------------------------------- 建立畫面
 
     def _build_bar(self) -> None:
-        bar = tk.Frame(self.root)
+        bar = tk.Frame(self.root, bg=COLORS["bg"])
         bar.pack(side="bottom", fill="x", padx=8, pady=4)
-        self._error = tk.Label(bar, fg="red", anchor="w", wraplength=480, justify="left")
+        self._error = tk.Label(
+            bar,
+            fg=COLORS["error"],
+            bg=COLORS["bg"],
+            font=font("caption"),
+            anchor="w",
+            wraplength=480,
+            justify="left",
+        )
         self._error.pack(side="left", fill="x", expand=True)
         self._leave = secondary_button(bar, "離開房間", self._leave_room)
 
     def _build_screens(self) -> None:
-        self._landing_page = tk.Frame(self._body)
-        _LandingScreen(self._landing_page, self._adapter).pack()  # type: ignore[arg-type]
-        self._rooms = tk.Label(self._landing_page, justify="left")
-        self._rooms.pack(padx=20, pady=(0, 16))
+        self._landing_page = _LandingScreen(self._body, self._adapter)  # type: ignore[arg-type]
         self._lobby_page = tk.Frame(self._body)
         self._role_page = tk.Frame(self._body)
         self._waiting = ttk.Label(self._body, padding=60, font=("TkDefaultFont", 16))
@@ -145,8 +154,7 @@ class App:
             self._started.clear()
 
         if screen is Screen.LANDING:
-            lines = room_lines(state.rooms)
-            self._rooms.config(text="房間清單：\n" + ("\n".join(lines) or "（目前沒有房間）"))
+            self._landing_page.set_rooms(room_choices(state.rooms))
             self._switch(self._landing_page)
         elif screen is Screen.WAITING or state.view is None:
             self._waiting.config(text=waiting_text(state.view))

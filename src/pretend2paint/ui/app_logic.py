@@ -138,6 +138,22 @@ def room_lines(rooms: Sequence[RoomListing]) -> tuple[str, ...]:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RoomChoice:
+    """Main Menu「附近的房間」的一列。"""
+
+    code: str
+    name: str
+    players: int
+    open: bool
+
+
+def room_choices(rooms: Sequence[RoomListing]) -> tuple[RoomChoice, ...]:
+    """可加入的房間排前面。"""
+    choices = (RoomChoice(room_code(r.room_id), r.name, r.players, r.open) for r in rooms)
+    return tuple(sorted(choices, key=lambda c: not c.open))
+
+
 def enter_room(nickname: str, target: str, rooms: Sequence[RoomListing]) -> EnterRoom:
     """把玩家輸入的房號、房間名稱、ID 開頭或 IP 轉成 ``EnterRoom``。"""
     target = target.strip()

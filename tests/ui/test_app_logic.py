@@ -17,10 +17,12 @@ from pretend2paint.core.flow.drawing_codec import drawing_from_payload, drawing_
 from pretend2paint.ui.app_logic import (
     AppState,
     EventAdapter,
+    RoomChoice,
     Screen,
     command_from_event,
     drawing_from_canvas,
     drawing_to_canvas,
+    room_choices,
     room_code,
     room_lines,
     screen_for,
@@ -187,3 +189,13 @@ def test_waiting_text_keeps_showing_the_players_word():
     civilian = PlayerView(phase=Phase.SPY_ACTION, my_role=Role.CIVILIAN, my_text="香蕉")
     assert "你的題目：香蕉" in waiting_text(civilian)
     assert "：" not in waiting_text(PlayerView(phase=Phase.DEAL))
+
+
+def test_room_choices_put_open_rooms_first():
+    rooms = (
+        RoomListing("aaa", "滿了", False, 4, "10.0.0.1"),
+        RoomListing("bbb", "小美的房間", True, 2, "10.0.0.2"),
+    )
+    choices = room_choices(rooms)
+    assert [c.name for c in choices] == ["小美的房間", "滿了"]
+    assert choices[0] == RoomChoice(room_code("bbb"), "小美的房間", 2, True)
