@@ -17,13 +17,46 @@ from pretend2paint.ui.canvas_widget import (
     make_card,
     ui_font,
 )
+from pretend2paint.ui.theme import PillButton, rounded_rect
+
+CANVAS_W, CANVAS_H = 576, 432
+"""畫布大小；送出時會一起附上寬高，換算成 0～1 座標，改大小不影響別人看到的畫。"""
+SIDE_W = 210
+HEADER_H = 60
+
+
+def _build_header(
+    parent: tk.Misc, title: str, color: str, soft: str, text: str
+) -> tuple[tk.Frame, tk.Label, CountdownBar]:
+    """圓角色塊標題列（左：標題；右：倒數膠囊），下面一條倒數進度條。"""
+    bar = tk.Canvas(parent, height=HEADER_H, bg=THEME["bg"], highlightthickness=0, bd=0)
+    bar.pack(fill="x")
+    title_label = tk.Label(bar, text=title, font=ui_font(19, "bold"), bg=color, fg="#FFFFFF")
+    pill = tk.Frame(bar, bg=soft, padx=14, pady=4)
+    timer = tk.Label(pill, text="⏱ 60", font=ui_font(16, "bold"), bg=soft, fg=text)
+    timer.pack()
+    title_item = bar.create_window(22, HEADER_H / 2, window=title_label, anchor="w")
+    pill_item = bar.create_window(0, HEADER_H / 2, window=pill, anchor="e")
+
+    def draw(_event: object = None) -> None:
+        bar.delete("shape")
+        w = bar.winfo_width()
+        rounded_rect(bar, 0, 0, w, HEADER_H, 20, fill=color, outline="", tags="shape")
+        bar.tag_lower("shape")
+        bar.coords(title_item, 22, HEADER_H / 2)
+        bar.coords(pill_item, w - 16, HEADER_H / 2)
+
+    bar.bind("<Configure>", draw)
+    progress = CountdownBar(parent, accent_color=color, height=8)
+    progress.pack(fill="x", pady=(8, 0))
+    return pill, timer, progress
 
 
 class _DrawingSubmissionScreen(tk.Frame):
     _net_queue: queue.Queue[dict[str, Any]]
     _active_frame: tk.Frame
     _waiting_frame: tk.Frame
-    _submit_btn: FlatButton
+    _submit_btn: PillButton
     drawing_canvas: DrawingCanvas
     _submit_text: str
     _submit_color: str
@@ -71,11 +104,7 @@ class _DrawingSubmissionScreen(tk.Frame):
             text = "送出中，等待房主確認……"
         elif self._result is not None:
             text = "畫作提交被拒絕，重試" if enabled else "畫作提交被拒絕"
-        self._submit_btn.configure(
-            state="normal" if enabled else "disabled",
-            bg=THEME[self._submit_color if enabled else "disabled_bg"],
-            text=text,
-        )
+        self._submit_btn.configure(state="normal" if enabled else "disabled", text=text)
 
     def submit_drawing(self) -> None:
         """Queue a manual submission during the drawing period."""
@@ -106,8 +135,8 @@ class _DrawingSubmissionScreen(tk.Frame):
 class DrawingScreen(_DrawingSubmissionScreen):
     """Civilian drawing phase screen (DRAWING)."""
 
-    _submit_text = "送出畫作  ➔"
-    _submit_color = "primary"
+    _submit_text = "✔  完成！"
+    _submit_color = "secondary"
     _accepted_title = "畫作已送出！"
     _accepted_message = "正在等待其他玩家完成作畫，請稍候……"
 
@@ -118,7 +147,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         *,
         authoritative: bool = False,
     ) -> None:
-        super().__init__(master, bg=THEME["bg"], padx=20, pady=14)
+        super().__init__(master, bg=THEME["bg"], padx=16, pady=14)
         self._net_queue = net_queue
 
         self._timer_id: str | None = None
@@ -131,96 +160,65 @@ class DrawingScreen(_DrawingSubmissionScreen):
 
     def _build_active_view(self) -> None:
         self._active_frame = tk.Frame(self, bg=THEME["bg"])
-
-        # Top header card
-        header_card = make_card(self._active_frame, padx=16, pady=12)
-        header_card.pack(fill="x", pady=(0, 12))
-
-        top_row = tk.Frame(header_card, bg=THEME["surface"])
-        top_row.pack(fill="x")
-
-        # Prompt pill badge
-        prompt_pill = tk.Frame(top_row, bg=THEME["primary_soft"], padx=12, pady=5)
-        prompt_pill.pack(side="left")
-
-        self._prompt_label = tk.Label(
-            prompt_pill,
-            text="🎨 題目：—",
-            font=ui_font(14, "bold"),
-            bg=THEME["primary_soft"],
-            fg=THEME["primary_text"],
+        self._timer_pill, self._timer_label, self._progress_bar = _build_header(
+            self._active_frame,
+            "🎨  畫圖時間！",
+            THEME["primary"],
+            THEME["primary_soft"],
+            THEME["primary_text"],
         )
-        self._prompt_label.pack()
-
-        # Timer pill badge
-        self._timer_pill = tk.Frame(top_row, bg=THEME["danger_soft"], padx=12, pady=5)
-        self._timer_pill.pack(side="right")
-
-        self._timer_label = tk.Label(
-            self._timer_pill,
-            text="⏱ 60s",
-            font=ui_font(12, "bold"),
-            bg=THEME["danger_soft"],
-            fg=THEME["danger_text"],
-        )
-        self._timer_label.pack()
-
-        # Visual countdown bar
-        self._progress_bar = CountdownBar(header_card, accent_color=THEME["primary"], height=7)
-        self._progress_bar.pack(fill="x", pady=(10, 6))
-
-        # Subtle rule reminder strip
-        tk.Label(
-            header_card,
-            text="🚫 請依題目自由發揮，禁止在畫布中直接寫字或標記文字提示。",
-            font=ui_font(9),
-            bg=THEME["surface"],
-            fg=THEME["text_secondary"],
-            anchor="w",
-        ).pack(fill="x")
-
-        # Main studio card
-        studio_card = make_card(self._active_frame, padx=16, pady=14)
-        studio_card.pack(fill="both", expand=True)
 
         self.drawing_canvas = DrawingCanvas(
-            studio_card,
+            self._active_frame,
+            width=CANVAS_W,
+            height=CANVAS_H,
             accent_color=THEME["primary"],
             on_change=self._on_stroke_change,
         )
-        self.drawing_canvas.pack(anchor="center")
+        self.drawing_canvas.pack(anchor="n", pady=(10, 0))
 
-        # Bottom action footer
-        footer = tk.Frame(studio_card, bg=THEME["surface"])
-        footer.pack(fill="x", pady=(12, 0))
-
-        self._stroke_status_label = tk.Label(
-            footer,
-            text="尚未下筆，在畫布上拖曳滑鼠即可開始繪圖",
+        prompt = make_card(self.drawing_canvas.side_top, padx=14, pady=12)
+        prompt.pack(fill="x")
+        tk.Label(
+            prompt,
+            text="你的題目",
+            font=ui_font(10, "bold"),
+            bg=THEME["surface"],
+            fg=THEME["text_secondary"],
+        ).pack(anchor="w")
+        self._prompt_label = tk.Label(
+            prompt,
+            text="—",
+            font=ui_font(22, "bold"),
+            bg=THEME["surface"],
+            fg=THEME["primary_text"],
+            wraplength=SIDE_W - 30,
+            justify="left",
+        )
+        self._prompt_label.pack(anchor="w", pady=(2, 6))
+        tk.Label(
+            prompt,
+            text="🚫 不能寫字或畫文字提示",
             font=ui_font(9),
             bg=THEME["surface"],
             fg=THEME["text_muted"],
-        )
-        self._stroke_status_label.pack(side="left")
+        ).pack(anchor="w")
 
-        self._submit_btn = FlatButton(
-            footer,
-            text="送出畫作  ➔",
-            font=ui_font(11, "bold"),
-            bg=THEME["primary"],
-            fg="#FFFFFF",
-            activebackground=THEME["primary_hover"],
-            activeforeground="#FFFFFF",
-            disabledforeground=THEME["disabled_fg"],
-            relief="flat",
-            bd=0,
-            padx=22,
-            pady=9,
-            cursor="hand2",
-            command=self.submit_drawing,
+        side = self.drawing_canvas.side
+        self._stroke_status_label = tk.Label(
+            side,
+            text="",
+            font=ui_font(9),
+            bg=THEME["bg"],
+            fg=THEME["text_muted"],
+            wraplength=SIDE_W,
+            justify="left",
         )
-        self._submit_btn.pack(side="right")
-        bind_hover(self._submit_btn, THEME["primary"], THEME["primary_hover"])
+        self._stroke_status_label.pack(anchor="w", pady=(12, 6))
+        self._submit_btn = PillButton(
+            side, self._submit_text, self.submit_drawing, variant="secondary", width=SIDE_W
+        )
+        self._submit_btn.pack()
 
     def _build_waiting_view(self) -> None:
         self._waiting_frame = tk.Frame(self, bg=THEME["bg"])
@@ -272,7 +270,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
     def _on_stroke_change(self, count: int) -> None:
         if count == 0:
             self._stroke_status_label.configure(
-                text="尚未下筆，在畫布上拖曳滑鼠即可開始繪圖",
+                text="在畫布上拖曳滑鼠開始畫",
                 fg=THEME["text_muted"],
             )
         else:
@@ -288,7 +286,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         hint = str(payload.get("hint") or payload.get("topic") or "（未提供題目）")
         time_limit = max(0, int(payload.get("time_limit", 60)))
 
-        self._prompt_label.configure(text=f"🎨 題目：{hint}")
+        self._prompt_label.configure(text=hint)
         self.drawing_canvas.reset_for_new_round()
         self._on_stroke_change(0)
 
@@ -326,7 +324,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
 
     def _update_timer_ui(self) -> None:
         sec = self._remaining_seconds
-        self._timer_label.configure(text=f"⏱ {sec}s")
+        self._timer_label.configure(text=f"⏱ {sec}")
         self._progress_bar.set_progress(sec, self._total_seconds)
         self._update_waiting_timer_text()
 
@@ -361,8 +359,8 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
     Strict secrecy rule: never renders any hint/topic/answer text.
     """
 
-    _submit_text = "送出偽裝畫作  ➔"
-    _submit_color = "spy"
+    _submit_text = "✔  送出偽裝"
+    _submit_color = "accent"
     _accepted_title = "偽裝畫作已送出！"
     _accepted_message = "正在等待進入下一階段，請保持鎮定……"
 
@@ -373,7 +371,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         *,
         authoritative: bool = False,
     ) -> None:
-        super().__init__(master, bg=THEME["bg"], padx=18, pady=14)
+        super().__init__(master, bg=THEME["bg"], padx=16, pady=14)
         self._net_queue = net_queue
 
         self._timer_id: str | None = None
@@ -388,175 +386,89 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
 
     def _build_active_view(self) -> None:
         self._active_frame = tk.Frame(self, bg=THEME["bg"])
-
-        # Top header card (Spy violet theme)
-        header_card = make_card(self._active_frame, padx=16, pady=12)
-        header_card.pack(fill="x", pady=(0, 12))
-
-        top_row = tk.Frame(header_card, bg=THEME["surface"])
-        top_row.pack(fill="x")
-
-        spy_pill = tk.Frame(top_row, bg=THEME["spy_soft"], padx=12, pady=5)
-        spy_pill.pack(side="left")
-
-        tk.Label(
-            spy_pill,
-            text="🕵️ 間諜作畫階段 — 觀察並偽裝",
-            font=ui_font(13, "bold"),
-            bg=THEME["spy_soft"],
-            fg=THEME["spy_text"],
-        ).pack()
-
-        self._timer_pill = tk.Frame(top_row, bg=THEME["spy_soft"], padx=12, pady=5)
-        self._timer_pill.pack(side="right")
-
-        self._timer_label = tk.Label(
-            self._timer_pill,
-            text="⏱ 60s",
-            font=ui_font(12, "bold"),
-            bg=THEME["spy_soft"],
-            fg=THEME["spy_text"],
+        self._timer_pill, self._timer_label, self._progress_bar = _build_header(
+            self._active_frame,
+            "🕵️  間諜作畫：看參考圖，混進去！",
+            THEME["spy"],
+            THEME["spy_soft"],
+            THEME["spy_text"],
         )
-        self._timer_label.pack()
 
-        self._progress_bar = CountdownBar(header_card, accent_color=THEME["spy"], height=7)
-        self._progress_bar.pack(fill="x", pady=(10, 6))
+        self.drawing_canvas = DrawingCanvas(
+            self._active_frame,
+            width=CANVAS_W,
+            height=CANVAS_H,
+            accent_color=THEME["spy"],
+            on_change=self._on_stroke_change,
+        )
+        self.drawing_canvas.pack(anchor="n", pady=(10, 0))
 
-        tk.Label(
-            header_card,
-            text="觀察左側平民畫作推測題目，並在右側畫出最能混入其中的偽裝畫作（同樣禁止寫字）。",
-            font=ui_font(9),
-            bg=THEME["surface"],
-            fg=THEME["text_secondary"],
-            anchor="w",
-        ).pack(fill="x")
-
-        # Split two-column workspace
-        body = tk.Frame(self._active_frame, bg=THEME["bg"])
-        body.pack(fill="both", expand=True)
-        body.columnconfigure(0, weight=1)
-        body.columnconfigure(1, weight=1)
-
-        # Left card: Read-only Civilian reference gallery
-        ref_card = make_card(body, padx=14, pady=12)
-        ref_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-
+        ref_card = make_card(self.drawing_canvas.side_top, padx=10, pady=10)
+        ref_card.pack(fill="x")
         ref_head = tk.Frame(ref_card, bg=THEME["surface"])
-        ref_head.pack(fill="x", pady=(0, 10))
-
+        ref_head.pack(fill="x", pady=(0, 6))
         tk.Label(
             ref_head,
-            text="👀 平民參考畫作（唯讀）",
-            font=ui_font(11, "bold"),
+            text="👀 參考畫作",
+            font=ui_font(10, "bold"),
             bg=THEME["surface"],
             fg=THEME["text"],
         ).pack(side="left")
-
         self._ref_badge = tk.Label(
             ref_head,
             text="0 / 0",
             font=ui_font(9, "bold"),
-            bg=THEME["surface_alt"],
-            fg=THEME["text_secondary"],
-            padx=10,
-            pady=3,
+            bg=THEME["spy_soft"],
+            fg=THEME["spy_text"],
+            padx=8,
+            pady=2,
         )
         self._ref_badge.pack(side="right")
 
-        self.reference_preview = DrawingPreview(ref_card, width=440, height=330)
-        self.reference_preview.pack(anchor="center", pady=(4, 12))
+        preview_w = 168
+        self.reference_preview = DrawingPreview(
+            ref_card, width=preview_w, height=preview_w * 3 // 4
+        )
+        self.reference_preview.pack(anchor="center")
 
         nav_bar = tk.Frame(ref_card, bg=THEME["surface"])
-        nav_bar.pack(fill="x")
-
-        self._prev_btn = FlatButton(
-            nav_bar,
-            text="◀ 上一張",
-            font=ui_font(10, "bold"),
-            bg=THEME["surface_alt"],
-            fg=THEME["text"],
-            relief="flat",
-            bd=0,
-            highlightbackground=THEME["border"],
-            highlightthickness=1,
-            padx=14,
-            pady=6,
-            cursor="hand2",
-            command=self.prev_reference,
-        )
+        nav_bar.pack(fill="x", pady=(6, 0))
+        self._prev_btn = self._nav_button(nav_bar, "◀", self.prev_reference)
         self._prev_btn.pack(side="left")
-        bind_hover(self._prev_btn, THEME["surface_alt"], THEME["border_light"])
-
-        self._next_btn = FlatButton(
-            nav_bar,
-            text="下一張 ▶",
-            font=ui_font(10, "bold"),
-            bg=THEME["surface_alt"],
-            fg=THEME["text"],
-            relief="flat",
-            bd=0,
-            highlightbackground=THEME["border"],
-            highlightthickness=1,
-            padx=14,
-            pady=6,
-            cursor="hand2",
-            command=self.next_reference,
-        )
+        self._next_btn = self._nav_button(nav_bar, "▶", self.next_reference)
         self._next_btn.pack(side="right")
-        bind_hover(self._next_btn, THEME["surface_alt"], THEME["border_light"])
 
-        # Right card: Spy drawing studio
-        draw_card = make_card(body, padx=14, pady=12)
-        draw_card.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-
-        tk.Label(
-            draw_card,
-            text="🎨 你的偽裝畫布",
-            font=ui_font(11, "bold"),
-            bg=THEME["surface"],
-            fg=THEME["text"],
-            anchor="w",
-        ).pack(fill="x", pady=(0, 8))
-
-        self.drawing_canvas = DrawingCanvas(
-            draw_card,
-            width=440,
-            height=330,
-            accent_color=THEME["spy"],
-            on_change=self._on_stroke_change,
-        )
-        self.drawing_canvas.pack(anchor="center")
-
-        footer = tk.Frame(draw_card, bg=THEME["surface"])
-        footer.pack(fill="x", pady=(10, 0))
-
+        side = self.drawing_canvas.side
         self._stroke_label = tk.Label(
-            footer,
+            side,
             text="尚未下筆",
             font=ui_font(9),
-            bg=THEME["surface"],
+            bg=THEME["bg"],
             fg=THEME["text_muted"],
         )
-        self._stroke_label.pack(side="left")
-
-        self._submit_btn = FlatButton(
-            footer,
-            text="送出偽裝畫作  ➔",
-            font=ui_font(11, "bold"),
-            bg=THEME["spy"],
-            fg="#FFFFFF",
-            activebackground=THEME["spy_hover"],
-            activeforeground="#FFFFFF",
-            disabledforeground=THEME["disabled_fg"],
-            relief="flat",
-            bd=0,
-            padx=20,
-            pady=8,
-            cursor="hand2",
-            command=self.submit_drawing,
+        self._stroke_label.pack(anchor="w", pady=(12, 6))
+        self._submit_btn = PillButton(
+            side, self._submit_text, self.submit_drawing, variant="accent", width=SIDE_W
         )
-        self._submit_btn.pack(side="right")
-        bind_hover(self._submit_btn, THEME["spy"], THEME["spy_hover"])
+        self._submit_btn.pack()
+
+    @staticmethod
+    def _nav_button(master: tk.Misc, text: str, command: Any) -> FlatButton:
+        button = FlatButton(
+            master,
+            text=text,
+            command=command,
+            font=ui_font(10, "bold"),
+            bg=THEME["surface_alt"],
+            fg=THEME["text"],
+            highlightbackground=THEME["border"],
+            highlightthickness=1,
+            padx=14,
+            pady=3,
+            disabled_bg=THEME["surface"],
+        )
+        bind_hover(button, THEME["surface_alt"], THEME["border_light"])
+        return button
 
     def _build_waiting_view(self) -> None:
         self._waiting_frame = tk.Frame(self, bg=THEME["bg"])
@@ -665,7 +577,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
 
     def _update_timer_ui(self) -> None:
         sec = self._remaining_seconds
-        self._timer_label.configure(text=f"⏱ {sec}s")
+        self._timer_label.configure(text=f"⏱ {sec}")
         self._progress_bar.set_progress(sec, self._total_seconds)
 
         if sec <= 10:
