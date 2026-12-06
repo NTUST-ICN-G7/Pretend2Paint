@@ -269,6 +269,44 @@ class PillButton(tk.Canvas):
         return super().cget(key)
 
 
+# ---------------------------------------------------------------- 標題列
+
+HEADER_H = 60
+
+
+def header_bar(
+    parent: tk.Misc,
+    title: str,
+    *,
+    color: str = COLORS["primary"],
+    pill_bg: str = COLORS["primary_soft"],
+    pill_fg: str = COLORS["primary_text"],
+) -> tuple[tk.Frame, tk.Label]:
+    """圓角色塊標題列：左邊標題，右邊一個膠囊（通常放倒數）。
+
+    回傳 ``(膠囊外框, 膠囊文字)``，畫面可以再改它們的文字與顏色。
+    """
+    bar = tk.Canvas(parent, height=HEADER_H, bg=parent_bg(parent), highlightthickness=0, bd=0)
+    bar.pack(fill="x")
+    title_label = tk.Label(bar, text=title, font=(FONT_FAMILY, 19, "bold"), bg=color, fg="#FFFFFF")
+    pill = tk.Frame(bar, bg=pill_bg, padx=14, pady=4)
+    pill_text = tk.Label(pill, text="", font=(FONT_FAMILY, 16, "bold"), bg=pill_bg, fg=pill_fg)
+    pill_text.pack()
+    title_item = bar.create_window(22, HEADER_H / 2, window=title_label, anchor="w")
+    pill_item = bar.create_window(0, HEADER_H / 2, window=pill, anchor="e")
+
+    def draw(_event: object = None) -> None:
+        bar.delete("shape")
+        w = bar.winfo_width()
+        rounded_rect(bar, 0, 0, w, HEADER_H, 20, fill=color, outline="", tags="shape")
+        bar.tag_lower("shape")
+        bar.coords(title_item, 22, HEADER_H / 2)
+        bar.coords(pill_item, w - 16, HEADER_H / 2)
+
+    bar.bind("<Configure>", draw)
+    return pill, pill_text
+
+
 # ---------------------------------------------------------------- 卡片與輸入框
 
 

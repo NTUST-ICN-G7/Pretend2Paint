@@ -17,36 +17,19 @@ from pretend2paint.ui.canvas_widget import (
     make_card,
     ui_font,
 )
-from pretend2paint.ui.theme import PillButton, rounded_rect
+from pretend2paint.ui.theme import PillButton, header_bar
 
 CANVAS_W, CANVAS_H = 576, 432
 """畫布大小；送出時會一起附上寬高，換算成 0～1 座標，改大小不影響別人看到的畫。"""
 SIDE_W = 210
-HEADER_H = 60
 
 
 def _build_header(
     parent: tk.Misc, title: str, color: str, soft: str, text: str
 ) -> tuple[tk.Frame, tk.Label, CountdownBar]:
-    """圓角色塊標題列（左：標題；右：倒數膠囊），下面一條倒數進度條。"""
-    bar = tk.Canvas(parent, height=HEADER_H, bg=THEME["bg"], highlightthickness=0, bd=0)
-    bar.pack(fill="x")
-    title_label = tk.Label(bar, text=title, font=ui_font(19, "bold"), bg=color, fg="#FFFFFF")
-    pill = tk.Frame(bar, bg=soft, padx=14, pady=4)
-    timer = tk.Label(pill, text="⏱ 60", font=ui_font(16, "bold"), bg=soft, fg=text)
-    timer.pack()
-    title_item = bar.create_window(22, HEADER_H / 2, window=title_label, anchor="w")
-    pill_item = bar.create_window(0, HEADER_H / 2, window=pill, anchor="e")
-
-    def draw(_event: object = None) -> None:
-        bar.delete("shape")
-        w = bar.winfo_width()
-        rounded_rect(bar, 0, 0, w, HEADER_H, 20, fill=color, outline="", tags="shape")
-        bar.tag_lower("shape")
-        bar.coords(title_item, 22, HEADER_H / 2)
-        bar.coords(pill_item, w - 16, HEADER_H / 2)
-
-    bar.bind("<Configure>", draw)
+    """標題列（設計系統的 ``header_bar``）加一條倒數進度條。"""
+    pill, timer = header_bar(parent, title, color=color, pill_bg=soft, pill_fg=text)
+    timer.configure(text="⏱ 60")
     progress = CountdownBar(parent, accent_color=color, height=8)
     progress.pack(fill="x", pady=(8, 0))
     return pill, timer, progress
