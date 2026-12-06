@@ -311,7 +311,11 @@ def header_bar(
 
 
 class RoundedCard(tk.Canvas):
-    """白色圓角卡片。把內容放在 ``card.body`` 裡。"""
+    """白色圓角卡片。把內容放在 ``card.body`` 裡。
+
+    :param center: True＝卡片撐滿分到的空間時，內容放在正中間（不拉寬）；
+        搭配 ``pack(fill="both", expand=True)``，讓小內容的畫面也和其他畫面一樣大。
+    """
 
     def __init__(
         self,
@@ -321,8 +325,10 @@ class RoundedCard(tk.Canvas):
         radius: int = RADIUS["lg"],
         fill: str = COLORS["surface"],
         bg: str | None = None,
+        center: bool = False,
     ) -> None:
         super().__init__(master, bg=bg or parent_bg(master), highlightthickness=0, bd=0)
+        self._center = center
         self._padding = padding
         self._radius = radius
         self._fill = fill
@@ -343,7 +349,11 @@ class RoundedCard(tk.Canvas):
         rounded_rect(self, 2, 6, w - 2, h - 1, self._radius, fill=COLORS["border"], tags="card")
         rounded_rect(self, 2, 2, w - 2, h - 5, self._radius, fill=self._fill, tags="card")
         self.tag_lower("card")
-        self.itemconfigure(self._window, width=max(1, w - 2 * self._padding))
+        if self._center:
+            self.itemconfigure(self._window, anchor="center")
+            self.coords(self._window, w / 2, h / 2)
+        else:
+            self.itemconfigure(self._window, width=max(1, w - 2 * self._padding))
 
 
 def styled_entry(master: tk.Misc, textvariable: tk.StringVar, **kwargs: Any) -> tk.Entry:

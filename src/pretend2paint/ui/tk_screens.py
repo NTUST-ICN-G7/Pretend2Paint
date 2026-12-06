@@ -70,10 +70,8 @@ class SpyGuessScreen(tk.Frame):
             pill_bg=COLORS["accent_soft"],
             pill_fg=COLORS["accent_shadow"],
         )
-        holder = tk.Frame(self, bg=COLORS["bg"])
-        holder.pack(fill="both", expand=True)
-        card = RoundedCard(holder, padding=SPACE["lg"])
-        card.pack(expand=True)
+        card = RoundedCard(self, padding=SPACE["lg"], center=True)
+        card.pack(fill="both", expand=True, pady=(SPACE["md"], 0))
         body = card.body
 
         self._icon = label(body, "🔍", "title")

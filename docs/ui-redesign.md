@@ -93,6 +93,7 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
    - 等待畫面 `waiting_screen.py`：置中卡片、三色跳動圓點；「你的題目／你的提示」放在下面的淡色卡。
    - 底部「離開房間」改成 `PillButton`。
    - Lobby 超過 8 格時改成橫式小卡片（3 欄），10 人也放得下。
+   - 角色、等待、間諜猜詞、畫圖送出後的卡片都改成「標題列＋撐滿視窗的卡片」，和其他畫面一樣大（`RoundedCard(center=True)`）。
 
 ## 7. 驗收方式
 

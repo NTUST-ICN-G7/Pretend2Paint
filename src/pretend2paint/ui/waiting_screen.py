@@ -10,7 +10,7 @@
 
 import tkinter as tk
 
-from pretend2paint.ui.theme import COLORS, SPACE, RoundedCard, label
+from pretend2paint.ui.theme import COLORS, SPACE, RoundedCard, header_bar, label
 
 DOT_MS = 350
 DOT_COLORS = (COLORS["primary"], COLORS["secondary"], COLORS["accent"])
@@ -26,12 +26,14 @@ def split_waiting_text(text: str) -> tuple[str, str | None, str | None]:
 
 
 class WaitingScreen(tk.Frame):
-    """置中的等待卡片，三顆彩色圓點輪流跳動。"""
+    """標題列加上撐滿視窗的等待卡片，三顆彩色圓點輪流跳動。"""
 
     def __init__(self, parent: tk.Misc) -> None:
-        super().__init__(parent, bg=COLORS["bg"])
-        card = RoundedCard(self, padding=SPACE["xl"])
-        card.pack(expand=True)
+        super().__init__(parent, bg=COLORS["bg"], padx=SPACE["md"], pady=SPACE["md"])
+        _pill, pill_text = header_bar(self, "⏳  請稍候")
+        pill_text.config(text="🎨 Pretend2Paint")
+        card = RoundedCard(self, padding=SPACE["xl"], center=True)
+        card.pack(fill="both", expand=True, pady=(SPACE["md"], 0))
         body = card.body
         self._dots = tk.Canvas(body, width=120, height=40, bg=COLORS["surface"],
                                highlightthickness=0)  # fmt: skip

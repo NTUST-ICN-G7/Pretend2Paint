@@ -12,7 +12,7 @@ import tkinter as tk
 
 from pretend2paint.common.types import Role
 from pretend2paint.ui._presentation import _build_role_prompt_view
-from pretend2paint.ui.theme import COLORS, FONT_FAMILY, SPACE, RoundedCard, label
+from pretend2paint.ui.theme import COLORS, FONT_FAMILY, SPACE, RoundedCard, header_bar, label
 
 _ROLE_STYLE = {
     # 角色 → (圖示, 主色, 淡色, 深色文字, 說明)
@@ -45,28 +45,22 @@ class _RolePromptScreen(tk.Frame):
         answer: str | None = None,
         hint: str | None = None,
     ) -> None:
-        super().__init__(parent, bg=COLORS["bg"], padx=SPACE["lg"], pady=SPACE["sm"])
+        super().__init__(parent, bg=COLORS["bg"], padx=SPACE["md"], pady=SPACE["md"])
         view = _build_role_prompt_view(role, answer=answer, hint=hint)
         icon, color, soft, dark, tip = _ROLE_STYLE[role]
 
-        card = RoundedCard(self, padding=SPACE["lg"])
-        card.pack(expand=True)
+        _pill, pill_text = header_bar(
+            self, f"{icon}  你的身分", color=color, pill_bg=soft, pill_fg=dark
+        )
+        pill_text.config(text=f"第 {round_number} 回合")
+        card = RoundedCard(self, padding=SPACE["lg"], center=True)
+        card.pack(fill="both", expand=True, pady=(SPACE["md"], 0))
         body = card.body
-
-        label(
-            body,
-            f"第 {round_number} 回合",
-            "body_bold",
-            bg=COLORS["secondary"],
-            fg=COLORS["secondary_text"],
-            padx=14,
-            pady=4,
-        ).pack()
 
         badge = tk.Canvas(body, width=110, height=110, bg=COLORS["surface"], highlightthickness=0)
         badge.create_oval(6, 6, 104, 104, fill=color, outline=soft, width=6)
         badge.create_text(55, 55, text=icon, font=(FONT_FAMILY, 42))
-        badge.pack(pady=(SPACE["md"], SPACE["sm"]))
+        badge.pack(pady=(0, SPACE["sm"]))
 
         label(body, "你這一局是", "body", fg=COLORS["text_secondary"]).pack()
         label(body, view.role_label, "title", fg=dark).pack()

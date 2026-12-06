@@ -17,7 +17,7 @@ from pretend2paint.ui.canvas_widget import (
     make_card,
     ui_font,
 )
-from pretend2paint.ui.theme import PillButton, header_bar
+from pretend2paint.ui.theme import PillButton, RoundedCard, header_bar
 
 CANVAS_W, CANVAS_H = 576, 432
 """畫布大小；送出時會一起附上寬高，換算成 0～1 座標，改大小不影響別人看到的畫。"""
@@ -204,10 +204,12 @@ class DrawingScreen(_DrawingSubmissionScreen):
         self._submit_btn.pack()
 
     def _build_waiting_view(self) -> None:
-        self._waiting_frame = tk.Frame(self, bg=THEME["bg"])
-
-        card = make_card(self._waiting_frame, padx=40, pady=44)
-        card.pack(expand=True, pady=40)
+        self._waiting_frame = tk.Frame(self, bg=THEME["bg"], padx=16, pady=16)
+        _pill, pill_text = header_bar(self._waiting_frame, "⏳  請稍候")
+        pill_text.config(text="🎨 Pretend2Paint")
+        rounded = RoundedCard(self._waiting_frame, padding=40, center=True)
+        rounded.pack(fill="both", expand=True, pady=(16, 0))
+        card = rounded.body
 
         badge = tk.Label(
             card,
@@ -454,10 +456,12 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         return button
 
     def _build_waiting_view(self) -> None:
-        self._waiting_frame = tk.Frame(self, bg=THEME["bg"])
-
-        card = make_card(self._waiting_frame, padx=40, pady=44)
-        card.pack(expand=True, pady=40)
+        self._waiting_frame = tk.Frame(self, bg=THEME["bg"], padx=16, pady=16)
+        _pill, pill_text = header_bar(self._waiting_frame, "⏳  請稍候")
+        pill_text.config(text="🎨 Pretend2Paint")
+        rounded = RoundedCard(self._waiting_frame, padding=40, center=True)
+        rounded.pack(fill="both", expand=True, pady=(16, 0))
+        card = rounded.body
 
         tk.Label(
             card,
