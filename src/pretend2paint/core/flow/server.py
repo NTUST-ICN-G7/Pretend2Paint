@@ -78,7 +78,7 @@ class GameServer:
         """開房者用 --full-round 啟動時才送投票與猜詞畫廊（DESIGN §2.4 尚待組長核准）。"""
         self._protocol_version = protocol_version
         self._last_req: dict[PlayerId, int] = {}
-        self._canvas_receipts: dict[PlayerId, dict[str, Any]] = {}
+        self._action_receipts: dict[PlayerId, dict[str, Any]] = {}
         self._owner = owner_id
         self._rng = rng
         self._words = words
@@ -143,6 +143,8 @@ class GameServer:
             return self._on_start(msg)
         if kind is MessageType.CANVAS_SNAPSHOT:
             return self._on_canvas_snapshot(msg)
+        if kind is MessageType.VOTE and msg.payload.get("req") is not None:
+            return self._on_vote_with_receipt(msg)
         if self._state is not None and not self._ended:
             if not self._is_current_attempt(msg):
                 return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale attempt")]
@@ -151,7 +153,7 @@ class GameServer:
                 if type(req) is not int or req <= self._last_req.get(msg.sender, 0):
                     return [_reject(msg, RejectReason.BAD_PAYLOAD, "stale request")]
                 self._last_req[msg.sender] = req
-                self._canvas_receipts.pop(msg.sender, None)
+                self._action_receipts.pop(msg.sender, None)
             return self._action(msg)
         return [_reject(msg, RejectReason.WRONG_PHASE)]
 
@@ -224,7 +226,7 @@ class GameServer:
         self._state = self._state.begin_attempt(players)
         self._attempt_id = self._state.progress.current_attempt_id
         self._round_no = self._state.progress.completed_rounds + 1
-        self._canvas_receipts.clear()
+        self._action_receipts.clear()
         self._drawings = {}
         self._ballots = {}
         self._spy = choose_weighted_spy(
@@ -343,24 +345,51 @@ class GameServer:
             logger.debug("drop canvas snapshot from %s: invalid or stale request", pid)
             return []
         if req == last_req:
-            receipt = self._canvas_receipts.get(pid)
-            return [Unicast(pid, MessageType.ACTION_RESULT, receipt)] if receipt else []
+            return self._replay_receipt(msg)
 
         reason = self._submit_drawing(msg)
         early = reason is None and self._everyone_drew()
+        effects: list[Effect] = [self._remember_receipt(msg, req, reason)]
+        if early:
+            effects.extend(self._shorten_drawing_timer())
+        return effects
+
+    def _replay_receipt(self, msg: MessageReceived) -> list[Effect]:
+        receipt = self._action_receipts.get(msg.sender)
+        if receipt is None or receipt["action"] != msg.message_type.value:
+            return []
+        return [Unicast(msg.sender, MessageType.ACTION_RESULT, receipt)]
+
+    def _remember_receipt(
+        self, msg: MessageReceived, req: int, reason: RejectReason | None
+    ) -> Unicast:
+        # The caller's pending request holds any private ballot. The wire never echoes it.
         receipt = {
             "req": req,
-            "action": MessageType.CANVAS_SNAPSHOT.value,
+            "action": msg.message_type.value,
             "accepted": reason is None,
             "reason": reason.value if reason is not None else None,
             "attempt_id": self._attempt_id,
         }
-        self._last_req[pid] = req
-        self._canvas_receipts[pid] = receipt
-        effects: list[Effect] = [Unicast(pid, MessageType.ACTION_RESULT, receipt)]
-        if early:
-            effects.extend(self._shorten_drawing_timer())
-        return effects
+        self._last_req[msg.sender] = req
+        self._action_receipts[msg.sender] = receipt
+        return Unicast(msg.sender, MessageType.ACTION_RESULT, receipt)
+
+    def _on_vote_with_receipt(self, msg: MessageReceived) -> list[Effect]:
+        req = msg.payload["req"]
+        last_req = self._last_req.get(msg.sender, 0)
+        if not self._is_current_attempt(msg) or type(req) is not int or req < 1 or req < last_req:
+            return []
+        if req == last_req:
+            return self._replay_receipt(msg)
+        effects = (
+            self._action(msg)
+            if self._state is not None and not self._ended
+            else [_reject(msg, RejectReason.WRONG_PHASE)]
+        )
+        reason = effects[0].reason if effects and isinstance(effects[0], Rejected) else None
+        # The last vote can also end the phase. Queue the private receipt before that sync.
+        return [self._remember_receipt(msg, req, reason), *effects]
 
     def _shorten_drawing_timer(self) -> list[Effect]:
         """該交的人都交了：倒數縮短成寬限秒數，期間重交仍以最後一次為準（試玩：減少空等）。"""
@@ -518,7 +547,7 @@ class GameServer:
         if self._state is None:
             return []
         self._last_req.pop(player, None)
-        self._canvas_receipts.pop(player, None)
+        self._action_receipts.pop(player, None)
         effects = []
         if self._state.players:
             result = demo.settle_void_disconnect(state=self._state, **self._identity())
