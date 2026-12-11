@@ -23,6 +23,7 @@ from pretend2paint.common.app import (
 from pretend2paint.common.types import Drawing, Phase, PlayerId, Role, Stroke
 from pretend2paint.core.flow import PlayerView, StartGame, SubmitDrawing, UiCommand, ViewChanged
 from pretend2paint.core.flow.drawing_codec import MAX_POINTS, MAX_STROKES
+from pretend2paint.ui.i18n import tr
 
 CANVAS_WIDTH, CANVAS_HEIGHT = 1000, 750
 """把 Core 的 0～1 座標交給 B 的預覽元件時用的虛擬畫布大小。"""
@@ -79,11 +80,11 @@ _WAITING_TEXT = {
 def waiting_text(view: PlayerView | None) -> str:
     """等待畫面的文字。"""
     if view is None:
-        return "連線中……"
-    text = _WAITING_TEXT.get(view.phase, "請稍候……")
+        return tr("連線中……")
+    text = tr(_WAITING_TEXT.get(view.phase, "請稍候……"))
     if view.my_text and view.game_over is None:
-        label = "你的提示" if view.my_role is Role.SPY else "你的題目"
-        text += f"\n\n{label}：{view.my_text}"
+        label = tr("你的提示") if view.my_role is Role.SPY else tr("你的題目")
+        text += "\n\n" + tr("{label}：{text}", label=label, text=view.my_text)
     return text
 
 
@@ -132,8 +133,13 @@ def room_code(room_id: PlayerId) -> str:
 def room_lines(rooms: Sequence[RoomListing]) -> tuple[str, ...]:
     """首頁的房間清單。"""
     return tuple(
-        f"房號 {room_code(r.room_id)}　{r.name}"
-        f"（{r.players} 人，{'可加入' if r.open else '遊戲中'}）"
+        tr(
+            "房號 {code}\u3000{name}（{players} 人，{state}）",
+            code=room_code(r.room_id),
+            name=r.name,
+            players=r.players,
+            state=tr("可加入") if r.open else tr("遊戲中"),
+        )
         for r in rooms
     )
 
@@ -188,7 +194,7 @@ def command_from_event(
     match event.get("event"):
         case "CREATE_ROOM":
             nickname = payload["player_name"]
-            return CreateRoom(f"{nickname}的房間", nickname)
+            return CreateRoom(tr("{name}的房間", name=nickname), nickname)
         case "JOIN_ROOM":
             return enter_room(payload["player_name"], payload["room_id"], rooms)
         case "START_GAME":

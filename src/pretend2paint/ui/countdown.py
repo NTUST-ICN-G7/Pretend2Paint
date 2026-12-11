@@ -8,6 +8,8 @@ import math
 import time
 from collections.abc import Callable, Hashable
 
+from pretend2paint.ui.i18n import tr
+
 
 class Countdown:
     """記住「何時歸零」，隨時可以問還剩幾秒。"""
@@ -39,4 +41,4 @@ class Countdown:
 
 def format_seconds(seconds: float | None) -> str:
     """顯示用文字。無條件進位，真的歸零才會顯示 0。"""
-    return "" if seconds is None else f"剩餘時間：{math.ceil(seconds)}s"
+    return "" if seconds is None else tr("剩餘時間：{n}s", n=math.ceil(seconds))

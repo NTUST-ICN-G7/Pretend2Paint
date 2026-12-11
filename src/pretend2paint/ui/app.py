@@ -27,6 +27,7 @@ from pretend2paint.ui.app_logic import (
 )
 from pretend2paint.ui.countdown import Countdown
 from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
+from pretend2paint.ui.i18n import load_language, save_language, tr
 from pretend2paint.ui.theme import COLORS, PillButton, font
 from pretend2paint.ui.tk_screens import RoundResultScreen, SpyGuessScreen
 from pretend2paint.ui.tk_voting import VotingScreen
@@ -85,10 +86,16 @@ class App:
             justify="left",
         )
         self._error.pack(side="left", fill="x", expand=True)
-        self._leave = PillButton(bar, "⏏  離開房間", self._leave_room, variant="ghost", size="sm")
+        self._leave = PillButton(
+            bar, tr("⏏  離開房間"), self._leave_room, variant="ghost", size="sm"
+        )
 
     def _build_screens(self) -> None:
-        self._landing_page = _LandingScreen(self._body, self._adapter)  # type: ignore[arg-type]
+        self._landing_page = _LandingScreen(
+            self._body,
+            self._adapter,  # type: ignore[arg-type]
+            on_language=self._change_language,
+        )
         self._lobby_page = tk.Frame(self._body, bg=COLORS["bg"])
         self._role_page = tk.Frame(self._body, bg=COLORS["bg"])
         self._waiting = WaitingScreen(self._body)
@@ -133,9 +140,23 @@ class App:
                 self._refresh()
             except Exception:
                 logger.exception("畫面更新失敗")
-                self._error.config(text="畫面更新失敗，請看終端機的錯誤訊息")
+                self._error.config(text=tr("畫面更新失敗，請看終端機的錯誤訊息"))
         self._auto_submit()
         self.root.after(POLL_MS, self._poll)
+
+    def _change_language(self, code: str) -> None:
+        """存下語言設定，重建所有畫面（只在 Main Menu 打開設定，所以不會打斷遊戲）。"""
+        save_language(code)
+        name = self._landing_page.player_name
+        for page in (self._landing_page, *(page for page, _show in self._pages.values()),
+                     self._waiting):  # fmt: skip
+            page.destroy()
+        self._current = None
+        self._started.clear()
+        self._build_screens()
+        self._landing_page.set_player_name(name)
+        self._leave.configure(text=tr("⏏  離開房間"))
+        self._refresh()
 
     def _leave_room(self) -> None:
         self._net.put(LeaveRoom())
@@ -262,6 +283,7 @@ def _clear(frame: tk.Misc) -> None:
 
 def run(net_queue: queue.Queue[Any], ui_queue: queue.Queue[Any]) -> None:
     """開視窗直到使用者關閉；在主執行緒呼叫。"""
+    load_language()
     root = tk.Tk()
     App(root, net_queue, ui_queue)
     root.mainloop()

@@ -20,6 +20,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from pretend2paint.ui.countdown import Countdown
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.round_result import (
     RoundResultModel,
     format_delta,
@@ -42,6 +43,9 @@ from pretend2paint.ui.theme import (
 
 TICK_MS = 200
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
+NAME_LIMIT = 8
+NOTE_WRAP = 90
+CELL_PADX = 6
 
 
 def _timer_text(remaining: float | None) -> str:
@@ -65,7 +69,7 @@ class SpyGuessScreen(tk.Frame):
 
         _pill, self._timer = header_bar(
             self,
-            "🕵️  間諜的最後機會：猜答案！",
+            tr("🕵️  間諜的最後機會：猜答案！"),
             color=COLORS["accent"],
             pill_bg=COLORS["accent_soft"],
             pill_fg=COLORS["accent_shadow"],
@@ -83,7 +87,7 @@ class SpyGuessScreen(tk.Frame):
         self._form = tk.Frame(body, bg=COLORS["surface"])
         hint_box = tk.Frame(self._form, bg=COLORS["accent_soft"], padx=SPACE["lg"], pady=10)
         hint_box.pack(fill="x")
-        label(hint_box, "你的提示", "caption", fg=COLORS["accent_shadow"]).pack()
+        label(hint_box, tr("你的提示"), "caption", fg=COLORS["accent_shadow"]).pack()
         self._hint = label(hint_box, "", "title", fg=COLORS["accent_shadow"])
         self._hint.pack()
 
@@ -96,7 +100,7 @@ class SpyGuessScreen(tk.Frame):
         self._error = label(self._form, "", "caption", fg=COLORS["error"])
         self._error.pack(pady=(SPACE["xs"], 0))
         self._button = PillButton(
-            self._form, "✔  送出答案", self._submit, variant="accent", size="lg", width=260
+            self._form, tr("✔  送出答案"), self._submit, variant="accent", size="lg", width=260
         )
         self._button.pack(pady=(SPACE["sm"], 0))
 
@@ -207,47 +211,51 @@ class RoundResultScreen(tk.Frame):
         """左邊：間諜揭曉（珊瑚橘）；作廢局改成灰色說明卡。"""
         fill = COLORS["surface_alt"] if model.is_void else COLORS["accent"]
         fg = COLORS["text_secondary"] if model.is_void else "#FFFFFF"
-        card = RoundedCard(parent, padding=SPACE["lg"], fill=fill)
+        card = RoundedCard(parent, padding=SPACE["md"], fill=fill)
         card.pack(side="left", fill="y", padx=(0, SPACE["md"]))
         body = card.body
         if model.is_void:
             label(body, "⚠️", "display", fg=fg).pack()
-            label(body, "本局不計分", "heading", fg=fg).pack(pady=(SPACE["sm"], 0))
-            label(body, "等一下會重新開這一局", "body", fg=fg).pack()
+            label(body, tr("本局不計分"), "heading", fg=fg).pack(pady=(SPACE["sm"], 0))
+            label(body, tr("等一下會重新開這一局"), "body", fg=fg).pack()
             return
 
-        label(body, "🕵️  間諜是…", "body_bold", fg=fg).pack(anchor="w")
+        label(body, tr("🕵️  間諜是…"), "body_bold", fg=fg).pack(anchor="w")
         label(
             body,
             model.spy_name or "—",
             "title",
             fg=fg,
-            wraplength=230,
+            wraplength=210,
             justify="left",
         ).pack(anchor="w", pady=(0, SPACE["sm"]))
 
         facts = tk.Frame(body, bg=COLORS["surface"], padx=SPACE["md"], pady=SPACE["sm"])
         facts.pack(fill="x")
-        for name, value in (("答案", model.answer), ("間諜的提示", model.hint)):
+        for name, value in ((tr("答案"), model.answer), (tr("間諜的提示"), model.hint)):
             if value:
                 row = tk.Frame(facts, bg=COLORS["surface"])
                 row.pack(fill="x")
                 label(row, name, "caption", fg=COLORS["text_secondary"]).pack(
                     side="left", anchor="n"
                 )
-                label(row, value, "body_bold", wraplength=150, justify="right").pack(side="right")
+                label(row, value, "body_bold", wraplength=130, justify="right").pack(side="right")
 
         if model.spy_guess is not None:
             guess = tk.Frame(body, bg=fill)
             guess.pack(fill="x", pady=(SPACE["md"], 0))
-            label(guess, f"間諜猜：{model.spy_guess}", "body_bold", fg=fg, wraplength=230).pack(
-                anchor="w"
-            )
+            label(
+                guess,
+                tr("間諜猜：{guess}", guess=model.spy_guess),
+                "body_bold",
+                fg=fg,
+                wraplength=210,
+            ).pack(anchor="w")
             if model.guess_correct is not None:
                 ok = model.guess_correct
                 label(
                     guess,
-                    "✓ 猜對了" if ok else "✗ 猜錯了",
+                    tr("✓ 猜對了") if ok else tr("✗ 猜錯了"),
                     "body_bold",
                     bg=COLORS["success_soft"] if ok else COLORS["error_soft"],
                     fg=COLORS["success"] if ok else COLORS["error"],
@@ -259,25 +267,31 @@ class RoundResultScreen(tk.Frame):
         """中間：每張畫作的作者與得票；間諜那張用淡珊瑚色標出來。"""
         card = RoundedCard(parent, padding=SPACE["md"])
         card.pack(side="left", fill="both", expand=True, padx=(0, SPACE["md"]))
-        label(card.body, "🖼  畫作與得票", "heading").pack(anchor="w", pady=(0, SPACE["sm"]))
+        label(card.body, tr("🖼  畫作與得票"), "heading").pack(anchor="w", pady=(0, SPACE["sm"]))
         rows = [
             (
-                (d.label, d.author, str(d.votes), d.note),
-                COLORS["accent_soft"] if "間諜" in d.note else None,
+                (d.label, _short(d.author), str(d.votes), d.note),
+                COLORS["accent_soft"] if tr("間諜") in d.note else None,
             )
             for d in model.drawings
         ]
-        _table(card.body, ("畫作", "作者", "得票", "備註"), rows, stretch=3)
+        _table(
+            card.body,
+            (tr("畫作"), tr("作者"), tr("得票"), tr("備註")),
+            rows,
+            stretch=3,
+            wrap={3: NOTE_WRAP},
+        )
 
     def _scores_card(self, parent: tk.Frame, model: RoundResultModel) -> None:
         """右邊：本回合加減分與總分。"""
         card = RoundedCard(parent, padding=SPACE["md"])
         card.pack(side="right", fill="y")
-        label(card.body, "⭐  分數", "heading").pack(anchor="w", pady=(0, SPACE["sm"]))
+        label(card.body, tr("⭐  分數"), "heading").pack(anchor="w", pady=(0, SPACE["sm"]))
         rows = [
             (
                 (
-                    s.name + ("（已移出）" if s.removed else ""),
+                    _short(s.name) + (" ⚠" if s.removed else ""),
                     format_delta(s.delta),
                     format_total(s.total),
                 ),
@@ -286,7 +300,13 @@ class RoundResultScreen(tk.Frame):
             for s in model.scores
         ]
         colors = {i: _delta_color(s.delta) for i, s in enumerate(model.scores)}
-        _table(card.body, ("玩家", "本回合", "總分"), rows, stretch=0, cell_colors=(1, colors))
+        _table(
+            card.body,
+            (tr("玩家"), tr("本回合"), tr("總分")),
+            rows,
+            stretch=0,
+            cell_colors=(1, colors),
+        )
         self._removed(card.body, model)
 
     def _ranking_card(self, parent: tk.Frame, model: RoundResultModel) -> None:
@@ -305,7 +325,7 @@ class RoundResultScreen(tk.Frame):
                 (
                     (
                         MEDALS.get(rank, str(rank)),
-                        name,
+                        _short(name),
                         str(score),
                         "" if delta is None else format_delta(delta),
                     ),
@@ -314,7 +334,11 @@ class RoundResultScreen(tk.Frame):
             )
             colors[i] = _delta_color(delta or 0)
         _table(
-            card.body, ("名次", "玩家", "總分", "本回合"), rows, stretch=1, cell_colors=(3, colors)
+            card.body,
+            (tr("名次"), tr("玩家"), tr("總分"), tr("本回合")),
+            rows,
+            stretch=1,
+            cell_colors=(3, colors),
         )
         self._removed(card.body, model)
 
@@ -323,11 +347,13 @@ class RoundResultScreen(tk.Frame):
         for name in model.removed_names:
             label(
                 parent,
-                f"⚠ {name} 已被移出本場遊戲",
+                tr("⚠ {name} 已被移出本場遊戲", name=name),
                 "caption",
                 bg=COLORS["error_soft"],
                 fg=COLORS["error"],
                 padx=8,
+                wraplength=220,
+                justify="left",
                 pady=2,
             ).pack(anchor="w", fill="x", pady=(SPACE["sm"], 0))
 
@@ -337,19 +363,29 @@ class RoundResultScreen(tk.Frame):
         footer = tk.Frame(parent, bg=COLORS["bg"])
         footer.pack(fill="x", pady=(SPACE["sm"], 0))
         if model.is_game_over:
-            leave_text = "🏠  回主選單"
-            status = "遊戲結束，謝謝遊玩！"
+            leave_text = tr("🏠  回主選單")
+            status = tr("遊戲結束，謝謝遊玩！")
         else:
-            leave_text = "離開房間"
-            status = "" if model.can_next_round else "等待房主開始下一局……"
+            leave_text = tr("離開房間")
+            status = "" if model.can_next_round else tr("等待房主開始下一局……")
         if not model.is_game_over and model.can_next_round:
             PillButton(
-                footer, "▶  下一局", self._on_next_round, variant="secondary", size="lg", width=220
+                footer,
+                tr("▶  下一局"),
+                self._on_next_round,
+                variant="secondary",
+                size="lg",
+                width=220,
             ).pack(side="right")
         PillButton(footer, leave_text, self._on_leave, variant="ghost", size="lg", width=170).pack(
             side="right", padx=(0, SPACE["sm"])
         )
         label(footer, status, "body_bold", fg=COLORS["text_secondary"]).pack(side="left")
+
+
+def _short(name: str, limit: int = NAME_LIMIT) -> str:
+    """表格裡的名字太長就截斷，避免把三張卡撐出視窗。"""
+    return name if len(name) <= limit else name[: limit - 1] + "…"
 
 
 def _delta_color(delta: int) -> str:
@@ -367,12 +403,14 @@ def _table(
     *,
     stretch: int,
     cell_colors: tuple[int, dict[int, str]] | None = None,
+    wrap: dict[int, int] | None = None,
 ) -> None:
     """簡單表格：淡色表頭，隔行底色。
 
     :param rows: 每列是 ``(各欄文字, 整列底色或 None)``。
     :param stretch: 哪一欄要撐開吃掉多出來的寬度。
     :param cell_colors: ``(欄號, {列號: 文字顏色})``，例如加減分用綠／紅。
+    :param wrap: ``{欄號: 換行寬度}``，太長的欄位自動換行。
     """
     grid = tk.Frame(master, bg=COLORS["surface"])
     grid.pack(fill="x")
@@ -385,7 +423,7 @@ def _table(
             bg=COLORS["primary_soft"],
             fg=COLORS["primary_text"],
             anchor="w",
-            padx=8,
+            padx=CELL_PADX,
             pady=1,
         ).grid(row=0, column=col, sticky="nsew")
     color_col, colors = cell_colors or (-1, {})
@@ -401,7 +439,9 @@ def _table(
                 bg=bg,
                 fg=fg,
                 anchor="w",
-                padx=8,
+                justify="left",
+                wraplength=(wrap or {}).get(col, 0),
+                padx=CELL_PADX,
             ).grid(row=index + 1, column=col, sticky="nsew")
 
 

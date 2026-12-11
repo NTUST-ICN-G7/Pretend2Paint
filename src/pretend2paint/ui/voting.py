@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pretend2paint.common.types import Drawing
+from pretend2paint.ui.i18n import tr
 
 PHASE_REVEAL = "reveal"
 PHASE_VOTING = "voting"
@@ -144,15 +145,15 @@ def _phase(view: Any) -> str | None:
 
 def _message(state: str | None, role: Any) -> str:
     if state == STATE_VOTED:
-        return VOTED_MESSAGE
+        return tr(VOTED_MESSAGE)
     if state == STATE_ABSTAINED:
-        return ABSTAINED_MESSAGE
+        return tr(ABSTAINED_MESSAGE)
     if state == STATE_OPEN:
-        return PROMPT_MESSAGE
+        return tr(PROMPT_MESSAGE)
     # not_eligible / Core 還沒給：間諜看到專屬說明，其他人看到一般等待。
     if role is not None and str(role) == "spy":
-        return SPY_MESSAGE
-    return WAITING_MESSAGE
+        return tr(SPY_MESSAGE)
+    return tr(WAITING_MESSAGE)
 
 
 def display_label(label: str) -> str:
@@ -220,13 +221,13 @@ def voting_model(
             selected=None,
             can_submit=False,
             can_abstain=False,
-            message=REVEAL_MESSAGE,
+            message=tr(REVEAL_MESSAGE),
         )
 
     if abstained and state == STATE_OPEN:
-        message = ABSTAINED_MESSAGE
+        message = tr(ABSTAINED_MESSAGE)
     elif submitted and state == STATE_OPEN:
-        message = SUBMITTED_MESSAGE
+        message = tr(SUBMITTED_MESSAGE)
     else:
         # Core 已經回報 voted / abstained 時，_message() 會顯示對應的等待訊息。
         message = _message(state, role)

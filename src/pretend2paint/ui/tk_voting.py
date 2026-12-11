@@ -20,6 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from pretend2paint.ui.countdown import Countdown
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.stroke_canvas import draw_drawing
 from pretend2paint.ui.theme import COLORS, SPACE, PillButton, font, header_bar
 from pretend2paint.ui.voting import VoteItem, VoteSelection, VotingModel, voting_model
@@ -106,10 +107,10 @@ class _Card:
     @staticmethod
     def _badge_text(item: VoteItem) -> str:
         if item.is_safe:
-            return "🛡 一定不是間諜"
+            return tr("🛡 一定不是間諜")
         if not item.selectable:
-            return "不可投"
-        return "○ 點一下選這張"
+            return tr("不可投")
+        return tr("○ 點一下選這張")
 
     def set_selected(self, selected: bool) -> None:
         """選取中的卡片：粗外框、整張變色、徽章寫「✓ 已選這張」。"""
@@ -122,7 +123,7 @@ class _Card:
         self._caption.config(bg=bg, fg=COLORS["primary_text"] if selected else COLORS["text"])
         self._badge.config(bg=bg)
         if selected:
-            self._badge.config(text="✓ 已選這張", fg=COLORS["primary_text"], font=LABEL_FONT)
+            self._badge.config(text=tr("✓ 已選這張"), fg=COLORS["primary_text"], font=LABEL_FONT)
         else:
             self._badge.config(font=SMALL_FONT)
 
@@ -154,7 +155,7 @@ class VotingScreen(tk.Frame):
         self._countdown = Countdown()
         self._tick_id: str | None = None
 
-        self._timer_pill, self._timer = header_bar(self, "🗳  投票時間！")
+        self._timer_pill, self._timer = header_bar(self, tr("🗳  投票時間！"))
         row = tk.Frame(self, bg=BG)
         row.pack(fill="x", pady=(SPACE["sm"] + 4, 0))
         self._message = tk.Label(
@@ -171,10 +172,10 @@ class VotingScreen(tk.Frame):
         self._vote_box = tk.Frame(row, bg=BG)
         self._actions = tk.Frame(self._vote_box, bg=BG)
         self._submit_button = PillButton(
-            self._actions, "先點一張畫作", self._submit, size="lg", width=260
+            self._actions, tr("先點一張畫作"), self._submit, size="lg", width=260
         )
         self._abstain_button = PillButton(
-            self._actions, "棄票", self._abstain, variant="ghost", size="lg", width=120
+            self._actions, tr("棄票"), self._abstain, variant="ghost", size="lg", width=120
         )
         self._submit_button.pack(side="left", padx=(0, SPACE["sm"]))
         self._abstain_button.pack(side="left")
@@ -259,7 +260,7 @@ class VotingScreen(tk.Frame):
     def _refresh_actions(self, model: VotingModel) -> None:
         """送出鍵寫出要投給哪一張；沒選就提示先點畫作。"""
         chosen = next((i for i in model.items if i.label == model.selected), None)
-        text = f"🗳  投給 {chosen.display_label}" if chosen else "先點一張畫作"
+        text = tr("🗳  投給 {label}", label=chosen.display_label) if chosen else tr("先點一張畫作")
         self._submit_button.config(state="normal" if model.can_submit else "disabled", text=text)
         self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
 

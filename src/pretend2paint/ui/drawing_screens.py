@@ -17,6 +17,7 @@ from pretend2paint.ui.canvas_widget import (
     make_card,
     ui_font,
 )
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.theme import PillButton, RoundedCard, header_bar
 
 CANVAS_W, CANVAS_H = 576, 432
@@ -82,11 +83,11 @@ class _DrawingSubmissionScreen(tk.Frame):
             return
         self._waiting_frame.pack_forget()
         self._active_frame.pack(fill="both", expand=True)
-        text = self._submit_text if self._drawing_open else "時間到，等待切換……"
+        text = tr(self._submit_text) if self._drawing_open else tr("時間到，等待切換……")
         if pending:
-            text = "送出中，等待房主確認……"
+            text = tr("送出中，等待房主確認……")
         elif self._result is not None:
-            text = "畫作提交被拒絕，重試" if enabled else "畫作提交被拒絕"
+            text = tr("畫作提交被拒絕，重試") if enabled else tr("畫作提交被拒絕")
         self._submit_btn.configure(state="normal" if enabled else "disabled", text=text)
 
     def submit_drawing(self) -> None:
@@ -145,7 +146,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         self._active_frame = tk.Frame(self, bg=THEME["bg"])
         self._timer_pill, self._timer_label, self._progress_bar = _build_header(
             self._active_frame,
-            "🎨  畫圖時間！",
+            tr("🎨  畫圖時間！"),
             THEME["primary"],
             THEME["primary_soft"],
             THEME["primary_text"],
@@ -164,7 +165,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         prompt.pack(fill="x")
         tk.Label(
             prompt,
-            text="你的題目",
+            text=tr("你的題目"),
             font=ui_font(10, "bold"),
             bg=THEME["surface"],
             fg=THEME["text_secondary"],
@@ -181,7 +182,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         self._prompt_label.pack(anchor="w", pady=(2, 6))
         tk.Label(
             prompt,
-            text="🚫 不能寫字或畫文字提示",
+            text=tr("🚫 不能寫字或畫文字提示"),
             font=ui_font(9),
             bg=THEME["surface"],
             fg=THEME["text_muted"],
@@ -199,13 +200,13 @@ class DrawingScreen(_DrawingSubmissionScreen):
         )
         self._stroke_status_label.pack(anchor="w", pady=(12, 6))
         self._submit_btn = PillButton(
-            side, self._submit_text, self.submit_drawing, variant="secondary", width=SIDE_W
+            side, tr(self._submit_text), self.submit_drawing, variant="secondary", width=SIDE_W
         )
         self._submit_btn.pack()
 
     def _build_waiting_view(self) -> None:
         self._waiting_frame = tk.Frame(self, bg=THEME["bg"], padx=16, pady=16)
-        _pill, pill_text = header_bar(self._waiting_frame, "⏳  請稍候")
+        _pill, pill_text = header_bar(self._waiting_frame, tr("⏳  請稍候"))
         pill_text.config(text="🎨 Pretend2Paint")
         rounded = RoundedCard(self._waiting_frame, padding=40, center=True)
         rounded.pack(fill="both", expand=True, pady=(16, 0))
@@ -224,7 +225,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
 
         self._waiting_title = tk.Label(
             card,
-            text="畫作已送出！",
+            text=tr("畫作已送出！"),
             font=ui_font(17, "bold"),
             bg=THEME["surface"],
             fg=THEME["text"],
@@ -233,7 +234,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
 
         self._waiting_desc = tk.Label(
             card,
-            text="正在等待其他玩家完成作畫，請稍候……",
+            text=tr("正在等待其他玩家完成作畫，請稍候……"),
             font=ui_font(11),
             bg=THEME["surface"],
             fg=THEME["text_secondary"],
@@ -255,12 +256,12 @@ class DrawingScreen(_DrawingSubmissionScreen):
     def _on_stroke_change(self, count: int) -> None:
         if count == 0:
             self._stroke_status_label.configure(
-                text="在畫布上拖曳滑鼠開始畫",
+                text=tr("在畫布上拖曳滑鼠開始畫"),
                 fg=THEME["text_muted"],
             )
         else:
             self._stroke_status_label.configure(
-                text=f"目前筆畫數：{count} 筆",
+                text=tr("目前筆畫數：{n} 筆", n=count),
                 fg=THEME["text_secondary"],
             )
 
@@ -268,7 +269,7 @@ class DrawingScreen(_DrawingSubmissionScreen):
         """Start Civilian drawing round with hint and countdown."""
         self.stop_timer()
 
-        hint = str(payload.get("hint") or payload.get("topic") or "（未提供題目）")
+        hint = str(payload.get("hint") or payload.get("topic") or tr("（未提供題目）"))
         time_limit = max(0, int(payload.get("time_limit", 60)))
 
         self._prompt_label.configure(text=hint)
@@ -285,8 +286,8 @@ class DrawingScreen(_DrawingSubmissionScreen):
     ) -> None:
         """Switch to waiting card (e.g., after submission or for Spy during DRAWING)."""
         self._active_frame.pack_forget()
-        self._waiting_title.configure(text=title)
-        self._waiting_desc.configure(text=message)
+        self._waiting_title.configure(text=tr(title))
+        self._waiting_desc.configure(text=tr(message))
         self._update_waiting_timer_text()
         self._waiting_frame.pack(fill="both", expand=True)
 
@@ -324,9 +325,11 @@ class DrawingScreen(_DrawingSubmissionScreen):
 
     def _update_waiting_timer_text(self) -> None:
         if self._remaining_seconds > 0:
-            self._waiting_timer_label.configure(text=f"本階段剩餘時間：{self._remaining_seconds}s")
+            self._waiting_timer_label.configure(
+                text=tr("本階段剩餘時間：{n}s", n=self._remaining_seconds)
+            )
         else:
-            self._waiting_timer_label.configure(text="等待房主進入下一階段……")
+            self._waiting_timer_label.configure(text=tr("等待房主進入下一階段……"))
 
     def stop_timer(self) -> None:
         if self._timer_id is not None:
@@ -373,7 +376,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         self._active_frame = tk.Frame(self, bg=THEME["bg"])
         self._timer_pill, self._timer_label, self._progress_bar = _build_header(
             self._active_frame,
-            "🕵️  間諜作畫：看參考圖，混進去！",
+            tr("🕵️  間諜作畫：看參考圖，混進去！"),
             THEME["spy"],
             THEME["spy_soft"],
             THEME["spy_text"],
@@ -394,7 +397,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         ref_head.pack(fill="x", pady=(0, 6))
         tk.Label(
             ref_head,
-            text="👀 參考畫作",
+            text=tr("👀 參考畫作"),
             font=ui_font(10, "bold"),
             bg=THEME["surface"],
             fg=THEME["text"],
@@ -426,14 +429,14 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         side = self.drawing_canvas.side
         self._stroke_label = tk.Label(
             side,
-            text="尚未下筆",
+            text=tr("尚未下筆"),
             font=ui_font(9),
             bg=THEME["bg"],
             fg=THEME["text_muted"],
         )
         self._stroke_label.pack(anchor="w", pady=(12, 6))
         self._submit_btn = PillButton(
-            side, self._submit_text, self.submit_drawing, variant="accent", width=SIDE_W
+            side, tr(self._submit_text), self.submit_drawing, variant="accent", width=SIDE_W
         )
         self._submit_btn.pack()
 
@@ -457,7 +460,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
 
     def _build_waiting_view(self) -> None:
         self._waiting_frame = tk.Frame(self, bg=THEME["bg"], padx=16, pady=16)
-        _pill, pill_text = header_bar(self._waiting_frame, "⏳  請稍候")
+        _pill, pill_text = header_bar(self._waiting_frame, tr("⏳  請稍候"))
         pill_text.config(text="🎨 Pretend2Paint")
         rounded = RoundedCard(self._waiting_frame, padding=40, center=True)
         rounded.pack(fill="both", expand=True, pady=(16, 0))
@@ -475,7 +478,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
 
         self._waiting_title = tk.Label(
             card,
-            text="等待間諜行動……",
+            text=tr("等待間諜行動……"),
             font=ui_font(17, "bold"),
             bg=THEME["surface"],
             fg=THEME["text"],
@@ -484,7 +487,7 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
 
         self._waiting_desc = tk.Label(
             card,
-            text="間諜正在觀察畫作並完成偽裝，請稍候……",
+            text=tr("間諜正在觀察畫作並完成偽裝，請稍候……"),
             font=ui_font(11),
             bg=THEME["surface"],
             fg=THEME["text_secondary"],
@@ -493,7 +496,9 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         self._waiting_desc.pack()
 
     def _on_stroke_change(self, count: int) -> None:
-        self._stroke_label.configure(text="尚未下筆" if count == 0 else f"目前筆畫數：{count} 筆")
+        self._stroke_label.configure(
+            text=tr("尚未下筆") if count == 0 else tr("目前筆畫數：{n} 筆", n=count)
+        )
 
     def start(self, payload: dict[str, Any]) -> None:
         """Start Spy drawing phase with reference drawings (never displays answer/hint)."""
@@ -516,21 +521,21 @@ class SpyDrawingScreen(_DrawingSubmissionScreen):
         message: str = "間諜正在觀察平民畫作並完成偽裝畫作，請稍候……",
     ) -> None:
         self._active_frame.pack_forget()
-        self._waiting_title.configure(text=title)
-        self._waiting_desc.configure(text=message)
+        self._waiting_title.configure(text=tr(title))
+        self._waiting_desc.configure(text=tr(message))
         self._waiting_frame.pack(fill="both", expand=True)
 
     def _refresh_reference_view(self) -> None:
         total = len(self._reference_drawings)
         if total == 0:
-            self._ref_badge.configure(text="尚無參考圖")
-            self.reference_preview.clear("目前尚未收到平民畫作")
+            self._ref_badge.configure(text=tr("尚無參考圖"))
+            self.reference_preview.clear(tr("目前尚未收到平民畫作"))
             self._prev_btn.configure(state="disabled")
             self._next_btn.configure(state="disabled")
             return
 
         self._ref_index = max(0, min(total - 1, self._ref_index))
-        self._ref_badge.configure(text=f"畫作 {self._ref_index + 1} / {total}")
+        self._ref_badge.configure(text=tr("畫作 {i} / {n}", i=self._ref_index + 1, n=total))
         self.reference_preview.set_drawing(self._reference_drawings[self._ref_index])
         self._prev_btn.configure(state="normal" if self._ref_index > 0 else "disabled")
         self._next_btn.configure(state="normal" if self._ref_index < total - 1 else "disabled")

@@ -9,6 +9,7 @@ import zlib
 from typing import Any
 
 from pretend2paint.ui.bucket_fill import CELL, flood_fill
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.theme import COLORS, FONT_FAMILY
 
 # 舊的顏色名稱保留給既有畫面使用，數值改指向 theme.py 的設計系統。
@@ -410,13 +411,13 @@ class DrawingCanvas(tk.Frame):
             button.pack(pady=3, fill="x")
             return button
 
-        self._pen_btn = tool_button("✏️\n畫筆", lambda: self.set_tool("pen"))
-        self._fill_btn = tool_button("🪣\n填滿", lambda: self.set_tool("fill"))
-        self._eraser_btn = tool_button("🧽\n橡皮擦", lambda: self.set_tool("eraser"))
+        self._pen_btn = tool_button(tr("✏️\n畫筆"), lambda: self.set_tool("pen"))
+        self._fill_btn = tool_button(tr("🪣\n填滿"), lambda: self.set_tool("fill"))
+        self._eraser_btn = tool_button(tr("🧽\n橡皮擦"), lambda: self.set_tool("eraser"))
         tk.Frame(tools, height=1, bg=THEME["border"]).pack(fill="x", pady=6)
-        self._undo_btn = tool_button("↩️\n復原", self.undo)
+        self._undo_btn = tool_button(tr("↩️\n復原"), self.undo)
         bind_hover(self._undo_btn, THEME["surface"], THEME["surface_alt"])
-        self._clear_btn = tool_button("🗑\n清空", self.clear, fg=THEME["danger_text"])
+        self._clear_btn = tool_button(tr("🗑\n清空"), self.clear, fg=THEME["danger_text"])
         bind_hover(self._clear_btn, THEME["surface"], THEME["danger_soft"])
 
         self.side = tk.Frame(self, bg=THEME["bg"])
@@ -745,7 +746,7 @@ class DrawingPreview(tk.Frame):
         self.canvas.create_text(
             self._width // 2,
             self._height // 2,
-            text=placeholder,
+            text=tr(placeholder),
             font=ui_font(11),
             fill=THEME["text_muted"],
         )
@@ -798,7 +799,7 @@ class DrawingPreview(tk.Frame):
         if strokes:
             self._render_strokes(strokes, src_w, src_h)
         else:
-            self.clear("無法顯示此畫作")
+            self.clear(tr("無法顯示此畫作"))
 
     def _render_strokes(self, strokes: list[dict[str, Any]], src_w: int, src_h: int) -> None:
         sx = self._width / src_w

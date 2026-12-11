@@ -95,6 +95,14 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
    - Lobby 超過 8 格時改成橫式小卡片（3 欄），10 人也放得下。
    - 角色、等待、間諜猜詞、畫圖送出後的卡片都改成「標題列＋撐滿視窗的卡片」，和其他畫面一樣大（`RoundedCard(center=True)`）。
 
+7. **語言切換（中文／English）** ✅
+   - Main Menu 右上角「⚙ 設定」打開設定視窗，選「中文」或「English」。
+   - 切換後重建所有畫面，暱稱保留；設定存在 `~/.pretend2paint.json`，下次開遊戲沿用。
+   - 只在 Main Menu 能切換，所以不會打斷進行中的遊戲。
+   - 翻譯表在 `ui/i18n.py`：**鍵就是中文原文**，`tr("建立房間")`；中文介面完全不變，沒翻到的字串照常顯示中文。
+   - 不翻譯的：題目與提示（Core 的題庫是中文）、暱稱、Core 送來的錯誤訊息、網頁／iPad 版。
+   - `tests/ui/test_i18n.py` 會檢查每個 `tr("…")` 都有英文，新增文字忘了翻譯時測試會失敗。
+
 ## 7. 驗收方式
 
 - 每頁都要確認：
@@ -111,6 +119,7 @@ __main__.py ──┬─ RuntimeThread（背景執行緒：p2p、streaming、cor
 | :--- | :--- |
 | `ui/theme.py`（新） | 顏色、字級、間距；`PillButton`、`RoundedCard`、`header_bar`、`styled_entry`、`label` |
 | `ui/waiting_screen.py`（新） | 等待畫面 |
+| `ui/i18n.py`、`ui/settings_dialog.py`（新） | 中英文翻譯表、設定視窗（語言） |
 | `ui/_landing_window.py` | Main Menu：背景、Logo、建立／加入、附近的房間 |
 | `ui/_lobby_window.py`、`ui/_lobby.py` | 房間資訊卡、玩家卡片格；新增 `_LobbyInfo` 等純邏輯（有測試） |
 | `ui/_role_prompt_window.py` | 角色與題目畫面 |

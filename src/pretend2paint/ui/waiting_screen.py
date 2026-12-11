@@ -10,6 +10,7 @@
 
 import tkinter as tk
 
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.theme import COLORS, SPACE, RoundedCard, header_bar, label
 
 DOT_MS = 350
@@ -20,6 +21,8 @@ def split_waiting_text(text: str) -> tuple[str, str | None, str | None]:
     """把等待文字拆成 ``(狀態, 題目標籤, 題目)``；沒有題目時後兩個是 None。"""
     message, _, extra = text.partition("\n\n")
     name, sep, value = extra.partition("：")
+    if not sep:
+        name, sep, value = extra.partition(": ")
     if not sep or not value:
         return text, None, None
     return message, name, value
@@ -30,7 +33,7 @@ class WaitingScreen(tk.Frame):
 
     def __init__(self, parent: tk.Misc) -> None:
         super().__init__(parent, bg=COLORS["bg"], padx=SPACE["md"], pady=SPACE["md"])
-        _pill, pill_text = header_bar(self, "⏳  請稍候")
+        _pill, pill_text = header_bar(self, tr("⏳  請稍候"))
         pill_text.config(text="🎨 Pretend2Paint")
         card = RoundedCard(self, padding=SPACE["xl"], center=True)
         card.pack(fill="both", expand=True, pady=(SPACE["md"], 0))
@@ -57,7 +60,7 @@ class WaitingScreen(tk.Frame):
         if name is None:
             self._prompt.pack_forget()
             return
-        spy = "提示" in name
+        spy = name == tr("你的提示")
         bg = COLORS["accent_soft"] if spy else COLORS["primary_soft"]
         fg = COLORS["accent_shadow"] if spy else COLORS["primary_text"]
         for widget in (self._prompt, self._prompt_name, self._prompt_value):

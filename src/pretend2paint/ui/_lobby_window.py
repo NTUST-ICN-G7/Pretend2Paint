@@ -21,6 +21,7 @@ from pretend2paint.ui._lobby import (
     _start_hint,
     _StartGameEvent,
 )
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.theme import (
     COLORS,
     SPACE,
@@ -91,11 +92,11 @@ class _LobbyScreen(tk.Frame):
             bar.delete("all")
             w = bar.winfo_width()
             rounded_rect(bar, 0, 0, w, 64, 20, fill=COLORS["primary"], outline="")
-            bar.create_text(24, 32, text="🏠  等待房間", anchor="w", font=font("title"),
+            bar.create_text(24, 32, text=tr("🏠  等待房間"), anchor="w", font=font("title"),
                             fill=COLORS["text_on_primary"])  # fmt: skip
             rounded_rect(bar, w - 200, 14, w - 16, 50, 18, fill=COLORS["primary_shadow"],
                          outline="")  # fmt: skip
-            bar.create_text(w - 108, 32, text=f"房號  {room_id}", font=font("body_bold"),
+            bar.create_text(w - 108, 32, text=tr("房號  {code}", code=room_id), font=font("body_bold"),
                             fill=COLORS["text_on_primary"])  # fmt: skip
 
         bar.bind("<Configure>", draw)
@@ -106,7 +107,7 @@ class _LobbyScreen(tk.Frame):
         card = RoundedCard(parent, padding=SPACE["lg"])
         card.pack(side="left", fill="y", padx=(0, SPACE["md"]))
         body = card.body
-        label(body, "房號", "caption", fg=COLORS["text_secondary"]).pack(anchor="w")
+        label(body, tr("房號"), "caption", fg=COLORS["text_secondary"]).pack(anchor="w")
         tk.Label(
             body,
             text=room_id,
@@ -119,10 +120,14 @@ class _LobbyScreen(tk.Frame):
         info = self._info
         host = next((p.name for p in self._players if p.is_host), "—")
         rows = (
-            ("👥", "玩家", f"{len(self._players)} / {info.max_players}"),
-            ("🎯", "局數", "—" if info.rounds is None else f"{info.rounds} 局"),
-            ("⏱", "作畫時間", "—" if info.draw_seconds is None else f"{info.draw_seconds} 秒"),
-            ("👑", "房主", host),
+            ("👥", tr("玩家"), f"{len(self._players)} / {info.max_players}"),
+            ("🎯", tr("局數"), "—" if info.rounds is None else tr("{n} 局", n=info.rounds)),
+            (
+                "⏱",
+                tr("作畫時間"),
+                "—" if info.draw_seconds is None else tr("{n} 秒", n=info.draw_seconds),
+            ),
+            ("👑", tr("房主"), host),
         )
         for icon, name, value in rows:
             row = tk.Frame(body, bg=COLORS["surface"])
@@ -134,7 +139,7 @@ class _LobbyScreen(tk.Frame):
         if host_ips:
             tip = tk.Frame(body, bg=COLORS["surface_alt"], padx=12, pady=10)
             tip.pack(fill="x", pady=(SPACE["md"], 0))
-            label(tip, "其他人也可以輸入你的 IP 加入", "caption",
+            label(tip, tr("其他人也可以輸入你的 IP 加入"), "caption",
                   fg=COLORS["text_secondary"]).pack(anchor="w")  # fmt: skip
             label(tip, "\n".join(host_ips), "body_bold", fg=COLORS["primary_text"]).pack(anchor="w")
 
@@ -146,10 +151,10 @@ class _LobbyScreen(tk.Frame):
         body = card.body
         title = tk.Frame(body, bg=COLORS["surface"])
         title.pack(fill="x")
-        label(title, "玩家", "heading").pack(side="left")
+        label(title, tr("玩家"), "heading").pack(side="left")
         label(
             title,
-            f"至少 {self._info.min_players} 人才能開始",
+            tr("至少 {n} 人才能開始", n=self._info.min_players),
             "caption",
             fg=COLORS["text_muted"],
         ).pack(side="left", padx=SPACE["sm"], pady=(6, 0))
@@ -171,7 +176,12 @@ class _LobbyScreen(tk.Frame):
         enough = len(self._players) >= self._info.min_players
         if self._is_host:
             self._start_button = PillButton(
-                footer, "▶  開始遊戲", self._start_game, variant="secondary", size="lg", width=260
+                footer,
+                tr("▶  開始遊戲"),
+                self._start_game,
+                variant="secondary",
+                size="lg",
+                width=260,
             )
             self._start_button.configure(state="normal" if can_start else "disabled")
             self._start_button.pack(side="right")
@@ -180,6 +190,8 @@ class _LobbyScreen(tk.Frame):
             hint,
             "body_bold" if enough else "body",
             fg=COLORS["success"] if enough and self._is_host else COLORS["text_secondary"],
+            wraplength=250,
+            justify="left",
         )
         self._status.pack(side="left")
         if not self._is_host or not enough:
@@ -201,7 +213,7 @@ class _LobbyScreen(tk.Frame):
                          outline=COLORS["border"], width=2, dash=(6, 4))  # fmt: skip
             tile.create_text(cx, 62, text="+", font=(font("title")[0], 30, "bold"),
                              fill=COLORS["border"])  # fmt: skip
-            tile.create_text(cx, 108, text="等待中…", font=font("caption"),
+            tile.create_text(cx, 108, text=tr("等待中…"), font=font("caption"),
                              fill=COLORS["text_muted"])  # fmt: skip
             return tile
 
@@ -216,7 +228,7 @@ class _LobbyScreen(tk.Frame):
             tile.create_text(cx, 18, text="👑", font=(font("title")[0], 18))
         name = player.name if len(player.name) <= 6 else player.name[:5] + "…"
         tile.create_text(cx, 114, text=name, font=font("body_bold"), fill=COLORS["text"])
-        tag = "你" if player.is_me else "房主" if player.is_host else ""
+        tag = tr("你") if player.is_me else tr("房主") if player.is_host else ""
         if tag:
             tile.create_text(cx, 136, text=tag, font=font("caption"),
                              fill=COLORS["primary_text"])  # fmt: skip
@@ -230,7 +242,7 @@ class _LobbyScreen(tk.Frame):
         if player is None:
             rounded_rect(tile, 2, 2, w - 2, h - 2, 14, fill=COLORS["surface_alt"],
                          outline=COLORS["border"], width=2, dash=(6, 4))  # fmt: skip
-            tile.create_text(w / 2, h / 2, text="等待中…", font=font("caption"),
+            tile.create_text(w / 2, h / 2, text=tr("等待中…"), font=font("caption"),
                              fill=COLORS["text_muted"])  # fmt: skip
             return tile
         fill = COLORS["primary_soft"] if player.is_me else COLORS["surface"]
@@ -244,7 +256,7 @@ class _LobbyScreen(tk.Frame):
         crown = "👑 " if player.is_host else ""
         tile.create_text(58, 20, text=crown + name, anchor="w", font=font("body_bold"),
                          fill=COLORS["text"])  # fmt: skip
-        tag = "你" if player.is_me else "房主" if player.is_host else ""
+        tag = tr("你") if player.is_me else tr("房主") if player.is_host else ""
         if tag:
             tile.create_text(58, 40, text=tag, anchor="w", font=font("caption"),
                              fill=COLORS["primary_text"])  # fmt: skip
@@ -267,7 +279,7 @@ class _LobbyScreen(tk.Frame):
         """送出開始遊戲；按過就先停用，避免連按。"""
         self._ui_to_core.put(_start_game_event())
         self._start_button.configure(state="disabled")
-        self._status.configure(text="正在開始……", fg=COLORS["text_secondary"])
+        self._status.configure(text=tr("正在開始……"), fg=COLORS["text_secondary"])
 
 
 def _main() -> None:

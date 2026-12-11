@@ -18,6 +18,8 @@ from pretend2paint.ui._landing import (
     _UiEvent,
 )
 from pretend2paint.ui.app_logic import RoomChoice
+from pretend2paint.ui.i18n import set_language, tr
+from pretend2paint.ui.settings_dialog import SettingsDialog
 from pretend2paint.ui.theme import (
     COLORS,
     SPACE,
@@ -38,6 +40,8 @@ class _LandingScreen(tk.Frame):
     """Main Menu：把建立／加入房間的事件放進 queue。
 
     :param on_quit: 按「離開遊戲」時呼叫；不給就關閉整個視窗。
+    :param on_language: 在設定視窗選了別的語言時呼叫（參數是語言代碼）；
+        不給就只切換語言、重建這個畫面（預覽用）。
     """
 
     def __init__(
@@ -45,10 +49,12 @@ class _LandingScreen(tk.Frame):
         parent: tk.Misc,
         ui_to_core: Queue[_UiEvent],
         on_quit: Callable[[], None] | None = None,
+        on_language: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(parent, bg=COLORS["bg"])
         self._ui_to_core = ui_to_core
         self._on_quit = on_quit
+        self._on_language = on_language
         self._player_name = tk.StringVar(master=self)
         self._room_id = tk.StringVar(master=self)
         self._rooms_key: tuple[RoomChoice, ...] | None = None
@@ -57,6 +63,12 @@ class _LandingScreen(tk.Frame):
         self._stage.pack(fill="both", expand=True)
         self._card = RoundedCard(self._stage, padding=SPACE["lg"])
         self._card_item = self._stage.create_window(0, 0, window=self._card, anchor="nw")
+        self._settings_button = PillButton(
+            self._stage, tr("⚙  設定"), self._open_settings, variant="ghost", size="sm"
+        )
+        self._settings_item = self._stage.create_window(
+            0, SPACE["md"], window=self._settings_button, anchor="ne"
+        )
         self._build_form(self._card.body)
         self._stage.bind("<Configure>", self._layout)
         self._card.bind("<Configure>", self._layout, add="+")
@@ -64,8 +76,8 @@ class _LandingScreen(tk.Frame):
     # ---------------------------------------------------------------- 表單
 
     def _build_form(self, body: tk.Frame) -> None:
-        label(body, "準備好開畫了嗎？", "heading").pack(anchor="w")
-        label(body, "你的暱稱", "caption", fg=COLORS["text_secondary"]).pack(
+        label(body, tr("準備好開畫了嗎？"), "heading").pack(anchor="w")
+        label(body, tr("你的暱稱"), "caption", fg=COLORS["text_secondary"]).pack(
             anchor="w", pady=(SPACE["md"], SPACE["xs"])
         )
         self._name_entry = styled_entry(body, self._player_name, width=24)
@@ -75,12 +87,12 @@ class _LandingScreen(tk.Frame):
         self._choices = tk.Frame(body, bg=COLORS["surface"])
         self._choices.pack(fill="x", pady=(SPACE["lg"], 0))
         self._create_room_button = PillButton(
-            self._choices, "▶  建立房間", self._create_room, size="lg", width=FORM_WIDTH
+            self._choices, tr("▶  建立房間"), self._create_room, size="lg", width=FORM_WIDTH
         )
         self._create_room_button.pack(pady=(0, SPACE["sm"] + 2))
         self._join_option_button = PillButton(
             self._choices,
-            "🔍  加入房間",
+            tr("🔍  加入房間"),
             self._show_join_form,
             variant="ghost",
             size="lg",
@@ -90,7 +102,7 @@ class _LandingScreen(tk.Frame):
 
         self._join_form = tk.Frame(body, bg=COLORS["surface"])
         label(
-            self._join_form, "房號（4 位數）或房主 IP", "caption", fg=COLORS["text_secondary"]
+            self._join_form, tr("房號（4 位數）或房主 IP"), "caption", fg=COLORS["text_secondary"]
         ).pack(anchor="w", pady=(0, SPACE["xs"]))
         self._room_id_entry = styled_entry(self._join_form, self._room_id, width=24)
         self._room_id_entry.pack(fill="x", ipady=8)
@@ -98,16 +110,16 @@ class _LandingScreen(tk.Frame):
         buttons = tk.Frame(self._join_form, bg=COLORS["surface"])
         buttons.pack(fill="x", pady=(SPACE["md"], 0))
         half = (FORM_WIDTH - SPACE["sm"]) // 2
-        self._join_confirm_button = PillButton(buttons, "確認加入", self._join_room, width=half)
+        self._join_confirm_button = PillButton(buttons, tr("確認加入"), self._join_room, width=half)
         self._join_confirm_button.configure(state="disabled")
         self._join_confirm_button.pack(side="left")
-        PillButton(buttons, "取消", self._cancel_join, variant="ghost", width=half).pack(
+        PillButton(buttons, tr("取消"), self._cancel_join, variant="ghost", width=half).pack(
             side="right"
         )
 
         self._status = label(
             body,
-            HINT_IDLE,
+            tr(HINT_IDLE),
             "caption",
             fg=COLORS["text_secondary"],
             wraplength=FORM_WIDTH,
@@ -116,7 +128,7 @@ class _LandingScreen(tk.Frame):
         self._status.pack(anchor="w", pady=(SPACE["md"], 0))
 
         tk.Frame(body, bg=COLORS["border"], height=1).pack(fill="x", pady=SPACE["md"])
-        label(body, "附近的房間", "body_bold").pack(anchor="w")
+        label(body, tr("附近的房間"), "body_bold").pack(anchor="w")
         self._room_list = tk.Frame(body, bg=COLORS["surface"])
         self._room_list.pack(fill="x", pady=(SPACE["xs"], 0))
         self.set_rooms(())
@@ -124,7 +136,7 @@ class _LandingScreen(tk.Frame):
         quit_row = tk.Frame(body, bg=COLORS["surface"])
         quit_row.pack(fill="x", pady=(SPACE["md"], 0))
         quit_link = label(
-            quit_row, "⏏  離開遊戲", "caption", fg=COLORS["text_muted"], cursor="hand2"
+            quit_row, tr("⏏  離開遊戲"), "caption", fg=COLORS["text_muted"], cursor="hand2"
         )
         quit_link.pack(side="right")
         quit_link.bind("<ButtonRelease-1>", lambda _e: self._quit())
@@ -143,7 +155,7 @@ class _LandingScreen(tk.Frame):
         if not rooms:
             label(
                 self._room_list,
-                "還沒找到房間，可以自己開一間！",
+                tr("還沒找到房間，可以自己開一間！"),
                 "caption",
                 fg=COLORS["text_muted"],
             ).pack(anchor="w", pady=SPACE["xs"])
@@ -168,7 +180,7 @@ class _LandingScreen(tk.Frame):
         ).pack(side="left")
         tk.Label(
             row,
-            text=f"👥 {room.players}" + ("" if room.open else "・遊戲中"),
+            text=f"👥 {room.players}" + ("" if room.open else tr("・遊戲中")),
             font=font("caption"),
             bg=row_bg,
             fg=COLORS["text_secondary"],
@@ -196,6 +208,7 @@ class _LandingScreen(tk.Frame):
         left = max(SPACE["lg"], (w - LOGO_WIDTH - gap - card_w) // 2)
         self._draw_logo(left + LOGO_WIDTH / 2, h / 2)
         stage.coords(self._card_item, left + LOGO_WIDTH + gap, max(SPACE["lg"], (h - card_h) / 2))
+        stage.coords(self._settings_item, w - SPACE["md"], SPACE["md"])
         stage.tag_lower("bg")
 
     def _draw_background(self, w: int, h: int) -> None:
@@ -254,7 +267,7 @@ class _LandingScreen(tk.Frame):
         pill_y = cy + 132
         rounded_rect(stage, cx - 124, pill_y - 21, cx + 124, pill_y + 21, 21,
                      fill=COLORS["surface"], outline="", tags=tags)  # fmt: skip
-        stage.create_text(cx, pill_y, text="畫一畫・藏起來・猜間諜！", font=font("body_bold"),
+        stage.create_text(cx, pill_y, text=tr("畫一畫・藏起來・猜間諜！"), font=font("body_bold"),
                           fill=COLORS["primary_text"], tags=tags)  # fmt: skip
 
     def _logo_text(self, x: float, y: float, text: str, color: str, size: int) -> None:
@@ -276,46 +289,56 @@ class _LandingScreen(tk.Frame):
         try:
             event = _create_room_event(self._player_name.get())
         except ValueError:
-            self._set_status("請先輸入暱稱。", error=True)
+            self._set_status(tr("請先輸入暱稱。"), error=True)
             self._name_entry.focus_set()
             return
         self._ui_to_core.put(event)
-        self._set_status("正在建立房間……")
+        self._set_status(tr("正在建立房間……"))
 
     def _join_room(self) -> None:
         """檢查欄位後送出加入房間。"""
         try:
             event = _join_room_event(self._player_name.get(), self._room_id.get())
         except ValueError:
-            self._set_status("請輸入暱稱和房號。", error=True)
+            self._set_status(tr("請輸入暱稱和房號。"), error=True)
             return
         self._ui_to_core.put(event)
-        self._set_status("正在加入房間……")
+        self._set_status(tr("正在加入房間……"))
 
     def _show_join_form(self) -> None:
         """有暱稱才顯示房號欄位。"""
         try:
             _normalize_player_name(self._player_name.get())
         except ValueError:
-            self._set_status("請先輸入暱稱。", error=True)
+            self._set_status(tr("請先輸入暱稱。"), error=True)
             self._name_entry.focus_set()
             return
         self._choices.pack_forget()
         self._join_form.pack(fill="x", pady=(SPACE["lg"], 0), before=self._status)
         self._room_id_entry.focus_set()
-        self._set_status("輸入房號，或點下面的房間。")
+        self._set_status(tr("輸入房號，或點下面的房間。"))
 
     def _cancel_join(self) -> None:
         """回到建立／加入兩個選項。"""
         self._join_form.pack_forget()
         self._choices.pack(fill="x", pady=(SPACE["lg"], 0), before=self._status)
         self._room_id.set("")
-        self._set_status(HINT_IDLE)
+        self._set_status(tr(HINT_IDLE))
 
     def _update_join_button_state(self, *_trace_details: str) -> None:
         """暱稱和房號都有填才可以按確認加入。"""
         can_join = bool(self._player_name.get().strip() and self._room_id.get().strip())
         self._join_confirm_button.configure(state="normal" if can_join else "disabled")
+
+    def _open_settings(self) -> None:
+        SettingsDialog(self, self._on_language or set_language)
+
+    @property
+    def player_name(self) -> str:
+        return self._player_name.get()
+
+    def set_player_name(self, name: str) -> None:
+        self._player_name.set(name)
 
     def _quit(self) -> None:
         if self._on_quit is not None:
@@ -331,11 +354,21 @@ def _main() -> None:
     root.geometry("1100x720")
     root.minsize(960, 640)
     ui_to_core: Queue[_UiEvent] = Queue()
-    screen = _LandingScreen(root, ui_to_core)
-    screen.pack(fill="both", expand=True)
-    screen.set_rooms(
-        (RoomChoice("8427", "呈恩的房間", 3, True), RoomChoice("1093", "小美的房間", 4, False))
-    )
+    rooms = (RoomChoice("8427", "呈恩的房間", 3, True), RoomChoice("1093", "小美的房間", 4, False))
+    screens: list[_LandingScreen] = []
+
+    def build() -> None:
+        for old in screens:
+            old.destroy()
+        screens[:] = [_LandingScreen(root, ui_to_core, on_language=switch)]
+        screens[0].pack(fill="both", expand=True)
+        screens[0].set_rooms(rooms)
+
+    def switch(code: str) -> None:
+        set_language(code)
+        build()
+
+    build()
     root.mainloop()
 
 

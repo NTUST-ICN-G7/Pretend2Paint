@@ -4,6 +4,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
+from pretend2paint.ui.i18n import tr
+
 DEFAULT_MIN_PLAYERS = 4
 DEFAULT_MAX_PLAYERS = 10
 GRID_COLUMNS = 4
@@ -53,8 +55,8 @@ def _start_hint(players: Sequence[_LobbyPlayer], info: _LobbyInfo, *, is_host: b
     """開始按鈕旁的說明。"""
     missing = info.min_players - len(players)
     if missing > 0:
-        return f"還差 {missing} 位玩家才能開始"
-    return "人數夠了，可以開始！" if is_host else "等待房主開始遊戲"
+        return tr("還差 {n} 位玩家才能開始", n=missing)
+    return tr("人數夠了，可以開始！") if is_host else tr("等待房主開始遊戲")
 
 
 def _avatar_letter(name: str) -> str:
@@ -73,7 +75,7 @@ class _StartGameEvent(TypedDict):
 def _format_player_label(player: _LobbyPlayer) -> str:
     """Add a host marker to the player's display name when needed."""
     if player.is_host:
-        return f"{player.name}（房主）"
+        return tr("{name}（房主）", name=player.name)
     return player.name
 
 

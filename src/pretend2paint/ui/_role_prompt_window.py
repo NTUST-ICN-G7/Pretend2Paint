@@ -12,6 +12,7 @@ import tkinter as tk
 
 from pretend2paint.common.types import Role
 from pretend2paint.ui._presentation import _build_role_prompt_view
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.theme import COLORS, FONT_FAMILY, SPACE, RoundedCard, header_bar, label
 
 _ROLE_STYLE = {
@@ -50,9 +51,9 @@ class _RolePromptScreen(tk.Frame):
         icon, color, soft, dark, tip = _ROLE_STYLE[role]
 
         _pill, pill_text = header_bar(
-            self, f"{icon}  你的身分", color=color, pill_bg=soft, pill_fg=dark
+            self, tr("{icon}  你的身分", icon=icon), color=color, pill_bg=soft, pill_fg=dark
         )
-        pill_text.config(text=f"第 {round_number} 回合")
+        pill_text.config(text=tr("第 {n} 回合", n=round_number))
         card = RoundedCard(self, padding=SPACE["lg"], center=True)
         card.pack(fill="both", expand=True, pady=(SPACE["md"], 0))
         body = card.body
@@ -62,12 +63,12 @@ class _RolePromptScreen(tk.Frame):
         badge.create_text(55, 55, text=icon, font=(FONT_FAMILY, 42))
         badge.pack(pady=(0, SPACE["sm"]))
 
-        label(body, "你這一局是", "body", fg=COLORS["text_secondary"]).pack()
+        label(body, tr("你這一局是"), "body", fg=COLORS["text_secondary"]).pack()
         label(body, view.role_label, "title", fg=dark).pack()
 
         prompt = tk.Frame(body, bg=soft, padx=SPACE["xl"], pady=SPACE["sm"])
         prompt.pack(fill="x", pady=(SPACE["md"], SPACE["md"]))
-        title = "你的題目" if role is Role.CIVILIAN else "你的提示"
+        title = tr("你的題目") if role is Role.CIVILIAN else tr("你的提示")
         label(prompt, title, "caption", fg=dark).pack()
         label(
             prompt,
@@ -78,8 +79,8 @@ class _RolePromptScreen(tk.Frame):
             justify="center",
         ).pack()
 
-        label(body, tip, "body", fg=COLORS["text_secondary"], wraplength=400).pack()
-        label(body, "馬上開始畫圖……", "caption", fg=COLORS["text_muted"]).pack(
+        label(body, tr(tip), "body", fg=COLORS["text_secondary"], wraplength=400).pack()
+        label(body, tr("馬上開始畫圖……"), "caption", fg=COLORS["text_muted"]).pack(
             pady=(SPACE["sm"], 0)
         )
 
