@@ -3,9 +3,18 @@
 const $ = (id) => document.getElementById(id);
 const board = $("board");
 const stages = {
-  lobby: "大廳", deal: "發題", drawing: "一般玩家作畫", spy_action: "間諜作畫",
-  voting: "投票", spy_guess: "間諜猜詞", reveal: "回合公開", round_end: "回合結束",
+  lobby: "🏠 等待大廳", deal: "🎲 發題中", drawing: "✏️ 一般玩家作畫", spy_action: "🕵️ 間諜作畫",
+  voting: "🗳️ 投票", spy_guess: "🕵️ 間諜猜詞", reveal: "🏁 回合公開", round_end: "🏁 回合結束",
 };
+// 和電腦版同一組頭像色（ui/_lobby_window.py）與畫筆色盤（ui/canvas_widget.py）。
+const AVATAR_COLORS = ["#2EA8F0", "#FF7A59", "#22B07D", "#A78BFA", "#D99A00", "#EC4899", "#14B8A6", "#6366F1"];
+const PALETTE = ["#111827", "#64748B", "#EF4444", "#F97316", "#FACC15", "#22C55E",
+                 "#14B8A6", "#3B82F6", "#6366F1", "#A855F7", "#EC4899", "#92400E"];
+// 題庫的提示是「Fruit（水果）」這種中英對照類別；網頁是中文介面，只顯示中文那半。
+function localWord(value) {
+  const match = /^(.+?)\s*（([^）]+)）$/.exec((value || "").trim());
+  return match ? match[2] : value;
+}
 let token = "";
 let state = null;
 let working = false;
@@ -122,6 +131,47 @@ function list(id, values) {
   }));
 }
 
+function playerChips(players, me) {
+  const holder = $("players");
+  const signature = JSON.stringify([players, me]);
+  if (holder.dataset.signature === signature) return;
+  holder.dataset.signature = signature;
+  holder.replaceChildren(...players.map((p, index) => {
+    const li = document.createElement("li");
+    if (p.id === me) li.className = "me";
+    const avatar = document.createElement("span");
+    avatar.className = "avatar";
+    avatar.style.background = AVATAR_COLORS[index % AVATAR_COLORS.length];
+    avatar.textContent = (p.nickname.trim()[0] || "?").toUpperCase();
+    const score = document.createElement("span");
+    score.className = "score";
+    score.textContent = p.score + " 分";
+    li.append(avatar, document.createTextNode(p.nickname + (p.id === me ? "（你）" : "")), score);
+    return li;
+  }));
+}
+
+function buildSwatches() {
+  for (const color of PALETTE) {
+    const swatch = document.createElement("button");
+    swatch.type = "button";
+    swatch.className = "swatch";
+    swatch.style.background = color;
+    swatch.dataset.color = color;
+    swatch.setAttribute("aria-label", "顏色 " + color);
+    swatch.addEventListener("click", () => { $("ink").value = color.toLowerCase(); markSwatch(); });
+    $("swatches").append(swatch);
+  }
+  $("ink").value = PALETTE[0].toLowerCase();
+  markSwatch();
+}
+
+function markSwatch() {
+  for (const swatch of $("swatches").children) {
+    swatch.classList.toggle("active", swatch.dataset.color.toLowerCase() === $("ink").value.toLowerCase());
+  }
+}
+
 function roomList(rooms) {
   const list = $("rooms");
   const signature = JSON.stringify(rooms);
@@ -132,7 +182,7 @@ function roomList(rooms) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
-    button.textContent = room.name + " · " + room.code + " · " + room.players + " 人";
+    button.textContent = "🏠 " + room.name + " · 房號 " + room.code + " · " + room.players + " 人";
     button.addEventListener("click", () => {
       if (!$("nickname").value.trim()) return $("nickname").focus();
       command("join", {nickname: $("nickname").value, room: room.id});
@@ -313,9 +363,14 @@ function render() {
   const error = requestError || connectionError || state?.error || "";
   show("error", !!error);
   text("error", error);
-  if (token && !state?.me) roomList(state?.rooms || []);
+  if (token && !state?.me) {
+    roomList(state?.rooms || []);
+    show("no-rooms", !(state?.rooms || []).length);
+  }
   if (!state?.me) {
-    text("secret", "");
+    delete document.body.dataset.tone;
+    text("secret-label", "");
+    text("secret-word", "");
     text("details", "");
     $("pictures").replaceChildren();
     $("revealed").replaceChildren();
@@ -324,15 +379,19 @@ function render() {
   }
   const phase = view?.phase || "lobby";
   text("phase", view?.game_over ? "遊戲結束" : stages[phase] || "等待");
-  text("room", "房間 " + state.code + (state.room_port ? " · 手動查房 " +
+  text("room", "房號 " + state.code + (state.room_port ? " · 手動查房 " +
     location.hostname + ":" + state.room_port : ""));
-  list("players", (view?.players || []).map((p) => p.nickname + " · " + p.score + " 分"));
-  show("secret", !!view?.my_text && !view.game_over);
-  text("secret", view?.my_text && !view.game_over ?
-    (view.my_role === "spy" ? "間諜 · 提示 " : "一般玩家 · 題目 ") + view.my_text : "");
+  playerChips(view?.players || [], state.me);
+  const secret = !!view?.my_text && !view.game_over;
+  show("secret", secret);
+  if (secret && view.my_role === "spy") document.body.dataset.tone = "spy";
+  else delete document.body.dataset.tone;
+  text("secret-label", secret ? (view.my_role === "spy" ? "🕵️ 你是間諜 · 你的提示" : "🎨 一般玩家 · 你的題目") : "");
+  text("secret-word", secret ? state.words?.my_text || localWord(view.my_text) : "");
   show("lobby", phase === "lobby");
   show("settings", !!view?.is_owner && phase === "lobby");
   show("start", !!view?.is_owner && phase === "lobby");
+  show("lobby-note", !view?.is_owner && phase === "lobby");
   $("start").disabled = !view?.can_start || working;
   if (phase === "lobby" && view?.settings) {
     const key = JSON.stringify([state.host, view.settings]);
@@ -343,6 +402,7 @@ function render() {
     }
   }
   show("drawing", drawEnabled(view));
+  document.body.classList.toggle("drawing-now", drawEnabled(view));
   show("reference", !!view?.reference && drawEnabled(view));
   show("reference-title", !$("reference").hidden);
   if (drawEnabled(view)) paintBoard();
@@ -382,14 +442,16 @@ function render() {
   show("result", !!view?.last_round || !!view?.game_over);
   show("next", !!view?.can_next_round && !view?.game_over);
   if (view?.last_round || view?.game_over) {
-    const endings = {finished: "對局完成", host_left: "房主已離線", not_enough_players: "人數不足"};
-    text("summary", endings[view.game_over] || "本局結果");
-    text("details", view.reveal ? "答案 " + view.reveal.answer +
-      (view.reveal.spy_guess ? " · 間諜猜詞 " + view.reveal.spy_guess : "") :
+    const endings = {finished: "🏆 遊戲結束", host_left: "😢 房主已離線", not_enough_players: "😢 人數不足"};
+    text("summary", endings[view.game_over] || "🏁 本局結果");
+    text("details", view.reveal ? "答案：" + (state.words?.answer || view.reveal.answer) +
+      (view.reveal.hint ? " · 間諜的提示：" + (state.words?.hint || localWord(view.reveal.hint)) : "") +
+      (view.reveal.spy_guess ? " · 間諜猜：" + view.reveal.spy_guess : "") :
       (view.last_round?.status === "void_disconnect" ? "玩家離線，本局作廢。"
         : view.snapshot_round == null ? "尚無分數紀錄。" : "分數截至第 " + view.snapshot_round + " 局。"));
     const names = new Map(view.players.map((p) => [p.id, p.nickname]));
-    list("ranking", view.ranking.map(([id, score, rank]) => "第 " + rank + " 名 " +
+    const medals = ["🥇", "🥈", "🥉"];
+    list("ranking", view.ranking.map(([id, score, rank]) => (medals[rank - 1] || "第 " + rank + " 名") + " " +
       (names.get(id) || id) + " · " + score + " 分" +
       (view.last_round?.total_delta[id] != null ? " · 本局 " + view.last_round.total_delta[id] : "")));
     const key = JSON.stringify(view.reveal?.items || []);
@@ -427,7 +489,7 @@ function updateTime() {
   const waitingFor = {deal: "正在發題……", drawing: "一般玩家正在畫圖……",
                       spy_action: "間諜正在畫圖……", review: "正在審查畫作……",
                       voting: "其他玩家正在投票……", spy_guess: "間諜正在猜答案……"};
-  show("waiting", !!view && (view.waiting || (view.phase === "voting" && !view.gallery.length)) && !view.game_over);
+  show("waiting-card", !!view && (view.waiting || (view.phase === "voting" && !view.gallery.length)) && !view.game_over);
   text("waiting", waitingFor[view?.phase] || "請稍候……");
 }
 
@@ -522,6 +584,8 @@ $("cast").addEventListener("click", () => {
   if (chosenVote) command("vote", {label: chosenVote});
 });
 $("pen").addEventListener("click", () => setTool("pen"));
+$("ink").addEventListener("input", markSwatch);
+buildSwatches();
 $("fill").addEventListener("click", () => setTool("fill"));
 $("next").addEventListener("click", () => command("next"));
 

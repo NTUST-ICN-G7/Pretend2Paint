@@ -3,57 +3,69 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2EA8F0">
   <title>Pretend2Paint</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
   <main>
-    <header class="row"><h1>Pretend2Paint</h1><button id="leave" class="secondary" hidden>離開房間</button></header>
+    <header class="row top">
+      <h1 class="logo"><span class="a">Pretend</span><span class="b">2</span><span class="a">Paint</span></h1>
+      <button id="leave" class="secondary small" hidden>🚪 離開房間</button>
+    </header>
+    <p class="tagline">🎨 畫畫找間諜</p>
     <p id="error" role="alert" hidden></p>
     <section id="pairing" class="card">
       <form id="pair-form">
-        <label for="code">配對碼</label>
-        <div class="row"><input id="code" maxlength="12" required autocapitalize="none" autocomplete="off" spellcheck="false"><button>連線</button></div>
-        <p class="note">向啟動 Adapter 的組員取得配對碼。同一工作階段只代表一位玩家。</p>
+        <p class="card-title">🔑 輸入配對碼</p>
+        <div class="row"><input id="code" maxlength="12" required autocapitalize="none" autocomplete="off" spellcheck="false" aria-label="配對碼"><button class="go">連線</button></div>
+        <p class="note">向開網頁伺服器的人拿配對碼。一個瀏覽器分頁代表一位玩家。</p>
       </form>
     </section>
     <section id="landing" class="card" hidden>
-      <label for="nickname">暱稱</label><input id="nickname" maxlength="16" autocomplete="off">
-      <form id="create-form" class="room-form">
-        <label for="name">新房名稱</label>
-        <div class="row"><input id="name" maxlength="32" required><button>開房</button></div>
-      </form>
+      <label for="nickname">你的暱稱</label><input id="nickname" maxlength="16" autocomplete="off" placeholder="輸入暱稱">
+      <p class="section-label">🏠 附近的房間</p>
+      <ul id="rooms"></ul>
+      <p id="no-rooms" class="note" hidden>還沒找到房間，請房主先開房，或在下面輸入房號。</p>
       <form id="join-form" class="room-form">
-        <label for="address">房間碼或房主 IPv4</label>
+        <label for="address">房號或房主 IP</label>
         <div class="row"><input id="address" maxlength="80" autocapitalize="none" autocomplete="off" spellcheck="false" required><button>加入</button></div>
       </form>
-      <ul id="rooms"></ul>
+      <form id="create-form" class="room-form">
+        <label for="name">或自己開一間房</label>
+        <div class="row"><input id="name" maxlength="32" required placeholder="房間名稱"><button class="go">開房</button></div>
+      </form>
     </section>
     <section id="game" hidden>
       <div class="card game-header">
-        <div class="row"><h2 id="phase"></h2><output id="timer"></output></div>
-        <p id="room"></p>
-        <p id="secret" class="secret" hidden></p>
-        <ul id="players" class="players"></ul>
+        <div class="phase-bar"><h2 id="phase"></h2><output id="timer"></output></div>
+        <div class="header-body">
+          <div id="secret" class="secret" hidden><span id="secret-label"></span><span id="secret-word"></span></div>
+          <ul id="players" class="players"></ul>
+          <p id="room" class="note"></p>
+        </div>
       </div>
       <section id="lobby" class="card" hidden>
+        <p class="card-title">⚙️ 遊戲設定</p>
         <form id="settings" hidden>
-          <label for="rounds">局數</label><input id="rounds" type="number" min="1" max="10" required>
-          <label for="draw-time">作畫秒數</label><input id="draw-time" type="number" min="1" max="300" required>
-          <button>更新設定</button>
+          <div><label for="rounds">局數</label><input id="rounds" type="number" min="1" max="10" required></div>
+          <div><label for="draw-time">作畫秒數</label><input id="draw-time" type="number" min="1" max="300" required></div>
+          <button class="secondary">更新設定</button>
         </form>
-        <button id="start" hidden>開始遊戲</button>
+        <button id="start" class="go big" hidden>▶ 開始遊戲</button>
+        <p id="lobby-note" class="note">等房主開始遊戲……</p>
       </section>
       <section id="drawing" class="card" hidden>
-        <h3 id="reference-title" hidden>間諜的參考圖</h3>
+        <h3 id="reference-title" hidden>🕵️ 間諜的參考圖</h3>
         <canvas id="reference" class="reference" aria-label="參考畫作" hidden></canvas>
         <canvas id="board" aria-label="作畫畫布"></canvas>
-        <div class="row">
+        <div id="swatches" class="swatches" aria-label="顏色"></div>
+        <div class="row toolbar">
           <button id="pen" type="button" class="tool active" aria-pressed="true">✏️ 畫筆</button>
           <button id="fill" type="button" class="tool" aria-pressed="false">🪣 填滿</button>
-          <label for="ink">顏色</label><input id="ink" type="color" value="#20263a">
-          <button id="clear" class="secondary">清除</button><button id="submit" class="primary">✔ 提交畫作</button>
+          <input id="ink" type="color" value="#16293a" aria-label="自選顏色">
+          <button id="clear" class="secondary">🗑 清除</button><button id="submit" class="go big">✔ 提交畫作</button>
         </div>
         <p id="drawing-state" aria-live="polite"></p>
       </section>
@@ -61,21 +73,24 @@
         <p id="vote-state" aria-live="polite"></p>
         <div id="pictures" class="gallery"></div>
         <div id="vote-bar" class="row vote-bar" hidden>
-          <button id="cast" class="primary" disabled>先點一張畫作</button>
+          <button id="cast" class="coral big" disabled>先點一張畫作</button>
           <button id="abstain" class="secondary" hidden>棄票</button>
         </div>
       </section>
       <form id="guess" class="card" hidden>
-        <label for="word">猜詞</label>
-        <div class="row"><input id="word" maxlength="20" required autocomplete="off"><button class="primary">送出答案</button></div>
+        <label for="word">🕵️ 你被抓到了！猜猜答案是什麼</label>
+        <div class="row"><input id="word" maxlength="20" required autocomplete="off"><button class="coral">送出答案</button></div>
       </form>
       <section id="result" class="card" hidden>
         <h3 id="summary">本局結果</h3>
         <p id="details"></p><ol id="ranking"></ol>
         <div id="revealed" class="gallery"></div>
-        <button id="next" class="primary" hidden>下一局</button>
+        <button id="next" class="go big" hidden>▶ 下一局</button>
       </section>
-      <p id="waiting" class="note" hidden></p>
+      <div id="waiting-card" class="card waiting" hidden>
+        <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        <p id="waiting"></p>
+      </div>
     </section>
   </main>
 </body>

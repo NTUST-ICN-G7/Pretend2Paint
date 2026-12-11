@@ -31,6 +31,7 @@ from pretend2paint.core.flow import (
 from pretend2paint.runtime import RuntimeOptions, RuntimeThread
 from pretend2paint.ui.app_logic import AppState, room_code
 from pretend2paint.ui.countdown import Countdown
+from pretend2paint.ui.i18n import word
 
 MAX_BODY = 512 * 1024
 IDLE_SECONDS = 25
@@ -130,6 +131,7 @@ class _Session:
             "room_port": self.port if room and room.is_owner else None,
             "rooms": rooms,
             "view": _plain(view) if view is not None else None,
+            "words": _words(view),
             "seconds": self.clock.remaining(),
             "error": self.state.error,
         }
@@ -419,3 +421,13 @@ class _Handler(BaseHTTPRequestHandler):
             session.state.error = ""
             session.revision += 1
         return HTTPStatus.ACCEPTED, {}
+
+
+def _words(view: Any) -> dict[str, str | None]:
+    """題目、答案、提示的中文顯示（題庫是英文答案加中文別名，提示是「Fruit（水果）」）。"""
+    reveal = getattr(view, "reveal", None)
+    return {
+        "my_text": word(getattr(view, "my_text", None)),
+        "answer": word(getattr(reveal, "answer", None)),
+        "hint": word(getattr(reveal, "hint", None)),
+    }
