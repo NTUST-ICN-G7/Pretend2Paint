@@ -73,6 +73,7 @@ class PlayerEngine:
         self._join_sent = False
         self._req = 0
         self._unacknowledged_drawings: set[int] = set()
+        self._pending_votes: dict[int, str | None] = {}
         self._match_id: str | None = None
         self._retired_matches: set[str] = set()
         """換到新的 match 之後，舊的 match_id 放這裡，之後再收到一律丟掉。"""
@@ -143,6 +144,8 @@ class PlayerEngine:
         if kind is MessageType.CANVAS_SNAPSHOT:
             self._unacknowledged_drawings.add(self._req)
             return [*self._update(drawing_pending=self._req, drawing_result=None), sent]
+        if kind is MessageType.VOTE:
+            self._pending_votes[self._req] = payload["label"]
         return [sent]
 
     def _on_join(self, nickname: str) -> list[Effect]:
@@ -203,10 +206,38 @@ class PlayerEngine:
             if msg.message_type is MessageType.ROUND_STATE_SYNC:
                 return self._on_round_state(msg.payload)
             if msg.message_type is MessageType.ACTION_RESULT:
+                if msg.payload["action"] == MessageType.VOTE.value:
+                    return self._on_vote_result(msg.payload)
                 return self._on_canvas_result(msg.payload)
             return self._on_play(msg.message_type, msg.payload)
         except KeyError, TypeError, ValueError:
             return []  # payload 格式錯：丟掉，不改畫面
+
+    def _on_vote_result(self, payload: Mapping[str, Any]) -> list[Effect]:
+        req = _require(payload["req"], int)
+        if (
+            self._view.phase is not Phase.VOTING
+            or self._view.vote_state is not VoteState.OPEN
+            or req not in self._pending_votes
+            or _require(payload["attempt_id"], int) != self._view.attempt_id
+        ):
+            return []
+        accepted = _require(payload["accepted"], bool)
+        reason = payload["reason"]
+        if accepted:
+            if reason is not None:
+                return []
+            label = self._pending_votes[req]
+            self._pending_votes.clear()
+            return self._update(
+                vote_state=VoteState.ABSTAINED if label is None else VoteState.VOTED,
+                my_vote=label,
+            )
+        reason = RejectReason(reason)
+        del self._pending_votes[req]
+        if any(newer > req for newer in self._pending_votes):
+            return []
+        return self._update(errors=(f"投票被拒絕（{reason}）",))
 
     def _on_canvas_result(self, payload: Mapping[str, Any]) -> list[Effect]:
         req = _require(payload["req"], int)
@@ -267,6 +298,8 @@ class PlayerEngine:
         guessing = (
             kind is MessageType.SPY_GALLERY and v.phase is Phase.SPY_GUESS and v.my_role is Role.SPY
         )
+        if voting and v.vote_state in (VoteState.VOTED, VoteState.ABSTAINED):
+            return []  # A repeated gallery cannot reopen a confirmed ballot.
         if voting or guessing:
             items = tuple(
                 GalleryItem(item["label"], drawing_from_payload(item["drawing"]))
@@ -389,7 +422,7 @@ class PlayerEngine:
             return []
 
         if same_round and phase is self._view.phase:
-            return self._update(seconds_left=seconds_left)
+            return self._update(seconds_left=seconds_left, errors=self._view.errors)
         if same_round and tuple(Phase).index(phase) < tuple(Phase).index(self._view.phase):
             return []
         # 3. 全部確定後才一次寫入
@@ -397,6 +430,7 @@ class PlayerEngine:
             self._retired_matches.add(self._match_id)
         self._match_id = match_id
         self._unacknowledged_drawings.clear()
+        self._pending_votes.clear()
         return self._update(
             drawing_pending=None,
             drawing_result=None,
@@ -436,6 +470,7 @@ class PlayerEngine:
         if player != self._server:
             return []  # 其他人斷線由伺服器通知
         self._unacknowledged_drawings.clear()
+        self._pending_votes.clear()
         reason = GameOverReason.HOST_LEFT
         return [
             *self._update(game_over=reason.value, can_start=False, drawing_pending=None),
