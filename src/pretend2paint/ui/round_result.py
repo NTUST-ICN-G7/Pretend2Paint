@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from pretend2paint.ui.i18n import tr
+from pretend2paint.ui.i18n import tr, word
 from pretend2paint.ui.text_filter import safe_display
 from pretend2paint.ui.voting import display_label
 
@@ -210,8 +210,8 @@ def round_result_model(view: Any) -> RoundResultModel:
         is_void=is_void,
         spy_name=spy_name,
         # 作廢時不公開答案與提示（依 Streaming PR #17 的 ROUND_RESULT 規則）。
-        answer=None if is_void else getattr(reveal, "answer", None),
-        hint=None if is_void else getattr(reveal, "hint", None),
+        answer=None if is_void else word(getattr(reveal, "answer", None)),
+        hint=None if is_void else word(getattr(reveal, "hint", None)),
         spy_guess=None if is_void or spy_guess is None else safe_display(spy_guess),
         guess_correct=None if is_void else guess_correct,
         drawings=() if is_void else _drawing_rows(reveal),

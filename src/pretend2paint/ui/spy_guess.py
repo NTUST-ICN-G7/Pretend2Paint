@@ -10,7 +10,7 @@ tkinter 畫面在 ``tk_screens.py``。
 from dataclasses import dataclass
 from typing import Any
 
-from pretend2paint.ui.i18n import tr
+from pretend2paint.ui.i18n import tr, word
 from pretend2paint.ui.text_filter import guess_error
 
 WAITING_MESSAGE = "投票結束！間諜正在猜答案……"
@@ -56,7 +56,7 @@ def spy_guess_model(view: Any, *, submitted: bool = False) -> SpyGuessModel:
     if not must_guess:
         return SpyGuessModel(can_guess=False, hint=None, message=tr(WAITING_MESSAGE))
 
-    hint = getattr(view, "my_text", None)
+    hint = word(getattr(view, "my_text", None))
     if submitted:
         return SpyGuessModel(can_guess=False, hint=hint, message=tr(SUBMITTED_MESSAGE))
     return SpyGuessModel(

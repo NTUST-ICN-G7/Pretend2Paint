@@ -23,7 +23,7 @@ from pretend2paint.common.app import (
 from pretend2paint.common.types import Drawing, Phase, PlayerId, Role, Stroke
 from pretend2paint.core.flow import PlayerView, StartGame, SubmitDrawing, UiCommand, ViewChanged
 from pretend2paint.core.flow.drawing_codec import MAX_POINTS, MAX_STROKES
-from pretend2paint.ui.i18n import tr
+from pretend2paint.ui.i18n import tr, word
 
 CANVAS_WIDTH, CANVAS_HEIGHT = 1000, 750
 """把 Core 的 0～1 座標交給 B 的預覽元件時用的虛擬畫布大小。"""
@@ -84,7 +84,7 @@ def waiting_text(view: PlayerView | None) -> str:
     text = tr(_WAITING_TEXT.get(view.phase, "請稍候……"))
     if view.my_text and view.game_over is None:
         label = tr("你的提示") if view.my_role is Role.SPY else tr("你的題目")
-        text += "\n\n" + tr("{label}：{text}", label=label, text=view.my_text)
+        text += "\n\n" + tr("{label}：{text}", label=label, text=word(view.my_text))
     return text
 
 

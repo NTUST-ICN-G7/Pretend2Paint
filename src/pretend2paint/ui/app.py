@@ -27,7 +27,7 @@ from pretend2paint.ui.app_logic import (
 )
 from pretend2paint.ui.countdown import Countdown
 from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
-from pretend2paint.ui.i18n import load_language, save_language, tr
+from pretend2paint.ui.i18n import load_language, save_language, tr, word
 from pretend2paint.ui.theme import COLORS, PillButton, font
 from pretend2paint.ui.tk_screens import RoundResultScreen, SpyGuessScreen
 from pretend2paint.ui.tk_voting import VotingScreen
@@ -224,13 +224,13 @@ class App:
         self._started[Screen.ROLE] = key
         _clear(self._role_page)
         assert view.my_role is not None
-        text = {"answer" if view.my_role == "civilian" else "hint": view.my_text}
+        text = {"answer" if view.my_role == "civilian" else "hint": word(view.my_text)}
         _RolePromptScreen(self._role_page, view.round_no, view.my_role, **text).pack(
             fill="both", expand=True
         )
 
     def _show_drawing(self, view: PlayerView) -> None:
-        self._start_drawing(Screen.DRAWING, self._drawing, view, {"hint": view.my_text})
+        self._start_drawing(Screen.DRAWING, self._drawing, view, {"hint": word(view.my_text)})
 
     def _show_spy_drawing(self, view: PlayerView) -> None:
         refs = [] if view.reference is None else [drawing_to_canvas(view.reference)]

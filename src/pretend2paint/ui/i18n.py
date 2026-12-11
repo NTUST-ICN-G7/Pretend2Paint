@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,45 @@ def tr(text: str, /, **kwargs: Any) -> str:
     if _language == "en":
         text = EN.get(text, text)
     return text.format(**kwargs) if kwargs else text
+
+
+_CATEGORY = re.compile(r"^(?P<en>[^（]+?)\s*（(?P<zh>[^）]+)）$")
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+@cache
+def _word_pairs() -> dict[str, tuple[str, str]]:
+    """題庫裡每個答案的 ``(英文, 中文)``；中英文都能當鍵查到同一組。"""
+    from pretend2paint.core.part_b import WordBank  # 只在第一次用到時讀題庫
+
+    pairs: dict[str, tuple[str, str]] = {}
+    for card in WordBank.default().cards:
+        names = (card.answer, *card.aliases)
+        en = next((n for n in names if not _CJK.search(n)), card.answer)
+        zh = next((n for n in names if _CJK.search(n)), card.answer)
+        for name in names:
+            pairs.setdefault(name.strip().lower(), (en, zh))
+    return pairs
+
+
+def word(text: str | None) -> str | None:
+    """把題目或提示換成目前介面的語言。
+
+    - 類別提示 ``Fruit（水果）``：中文介面顯示「水果」，英文介面顯示 ``Fruit``。
+    - 答案：用題庫的英文答案與中文別名互換（``watermelon`` ↔ ``西瓜``）。
+    - 題庫裡找不到的文字照原樣顯示。
+
+    每個玩家各自看自己的語言；猜詞時中英文都算對（由 Core 的別名判斷）。
+    """
+    if not text:
+        return text
+    match = _CATEGORY.match(text.strip())
+    if match:
+        return match["en"].strip() if _language == "en" else match["zh"].strip()
+    pair = _word_pairs().get(text.strip().lower())
+    if pair is None:
+        return text
+    return pair[0] if _language == "en" else pair[1]
 
 
 def load_language(path: Path | None = None) -> str:

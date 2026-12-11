@@ -101,3 +101,30 @@ def test_models_follow_the_language():
         spy_guess.spy_guess_model(object()).message
         == "Voting is over! The spy is guessing the word…"
     )
+
+
+def test_word_shows_each_player_their_own_language():
+    assert i18n.word("watermelon") == "西瓜"
+    assert i18n.word("西瓜") == "西瓜"
+    assert i18n.word("Fruit（水果）") == "水果"
+    i18n.set_language("en")
+    assert i18n.word("watermelon") == "watermelon"
+    assert i18n.word("西瓜") == "watermelon"
+    assert i18n.word("Fruit（水果）") == "Fruit"
+
+
+def test_word_covers_every_card_and_category():
+    from pretend2paint.core.part_b import WordBank
+
+    for lang in ("zh", "en"):
+        i18n.set_language(lang)
+        for card in WordBank.default().cards:
+            shown = (i18n.word(card.answer), i18n.word(card.hint))
+            has_cjk = [bool(CJK.search(text)) for text in shown]
+            assert has_cjk == ([True, True] if lang == "zh" else [False, False]), (card, shown)
+
+
+def test_word_leaves_unknown_text_alone():
+    i18n.set_language("en")
+    assert i18n.word("自訂題目") == "自訂題目"
+    assert i18n.word(None) is None
