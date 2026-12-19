@@ -20,7 +20,8 @@ NTUST ICN 期末專案：P2P「誰是臥底」畫圖版。Python 3.14，用 uv �
 | `src/pretend2paint/streaming/` | Streaming | 李昇原、黃佑竣 | `src/pretend2paint/streaming/AGENTS.md` |
 | `src/pretend2paint/core/` | Core | 張瀚元、鄒聿銘 | `src/pretend2paint/core/AGENTS.md` |
 | `src/pretend2paint/ui/` | Canvas / UI | 錢呈恩、李愷哲、石凡可、簡國行 | `src/pretend2paint/ui/AGENTS.md` |
-| `src/pretend2paint/__main__.py` | 組裝與啟動 | team leader | `docs/architecture.md` |
+| `src/pretend2paint/runtime/` | Runtime（背景執行緒接線） | team leader、Core A | `src/pretend2paint/runtime/AGENTS.md` |
+| `src/pretend2paint/__main__.py`、`cli.py` | 組裝與啟動、文字介面 | team leader | `docs/architecture.md` |
 | `tests/<模組>/` | 各模組測試 | 同模組 | — |
 
 **重要：** 在修改上表任何目錄的檔案之前，**先讀該目錄的 `AGENTS.md`**。部分工具不會自動載入子目錄的規則檔，所以請主動讀。
@@ -47,10 +48,10 @@ uv run python -m pretend2paint   # 執行
 3. 不要為了讓測試通過而刪除或弱化別人的測試。
 
 ### 架構（`docs/architecture.md`）
-4. 分層：`ui > core > streaming > p2p > common`。**下層不可 import 上層**；往上送資料用 callback / 事件。
+4. 分層：`ui | runtime > core > streaming > p2p > common`。**下層不可 import 上層**；往上送資料用 callback / 事件。`ui` 與 `runtime` 並列，互相不能 import，只透過 queue 溝通（契約在 `common/app.py`）。
 5. 跨模組只用 `common/` 的型別和對方 `__init__.py` 公開的 API，不要 import 對方的內部檔案。
 6. `core` 是純邏輯，不做網路或 UI 的 I/O。
-7. UI 在主執行緒；p2p / streaming / core 在同一條背景 asyncio 執行緒；兩邊只用 `queue.Queue` 溝通。
+7. UI 在主執行緒；runtime（p2p / streaming / core）在同一條背景 asyncio 執行緒；兩邊只用 `queue.Queue` 溝通。
 
 ### 協定與安全
 8. **答案、提示、間諜身分只能單播，絕對不能廣播。** `Phase.REVEAL` 前的畫作只能送給房主。

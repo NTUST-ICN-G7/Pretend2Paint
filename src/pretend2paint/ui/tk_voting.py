@@ -14,35 +14,52 @@
     uv run python -m pretend2paint.ui.tk_voting
 """
 
+import math
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
-from pretend2paint.ui.countdown import Countdown, format_seconds
+from pretend2paint.ui.countdown import Countdown
+from pretend2paint.ui.i18n import tr
 from pretend2paint.ui.stroke_canvas import draw_drawing
+from pretend2paint.ui.theme import COLORS, SPACE, PillButton, font, header_bar
 from pretend2paint.ui.voting import VoteItem, VoteSelection, VotingModel, voting_model
 
-PAD = 12
+PAD = SPACE["md"]
 TICK_MS = 200
-THUMB_W = 180
-THUMB_H = 135
-COLUMNS = 3
 
-BG = "#EEF2F7"
-CARD_BG = "#FFFFFF"
-BORDER = "#CBD5E1"
-SELECTED = "#4F46E5"
-MUTED = "#94A3B8"
+BG = COLORS["bg"]
+CARD_BG = COLORS["surface"]
+BORDER = COLORS["border"]
+SELECTED = COLORS["primary"]
+SELECTED_BG = COLORS["primary_soft"]
+MUTED = COLORS["text_muted"]
 
-HEADING_FONT = ("TkDefaultFont", 14, "bold")
-LABEL_FONT = ("TkDefaultFont", 12, "bold")
-SMALL_FONT = ("TkDefaultFont", 9)
+HEADING_FONT = font("heading")
+LABEL_FONT = font("body_bold")
+SMALL_FONT = font("caption")
+
+
+def gallery_layout(count: int) -> tuple[int, int, int]:
+    """依畫作數量決定 (每列幾張, 縮圖寬, 縮圖高)，10 張也能一次看完。"""
+    if count <= 4:
+        return 4, 196, 147
+    if count <= 8:
+        return 4, 160, 120
+    return 5, 132, 99
 
 
 class _Card:
     """畫廊上的一張畫：縮圖、匿名編號、狀態徽章。"""
 
-    def __init__(self, master: tk.Misc, item: VoteItem, on_click: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        master: tk.Misc,
+        item: VoteItem,
+        on_click: Callable[[], None],
+        size: tuple[int, int],
+    ) -> None:
+        width, height = size
         self.frame = tk.Frame(
             master,
             bg=CARD_BG,
@@ -52,13 +69,20 @@ class _Card:
             highlightbackground=BORDER,
         )
         self.canvas = tk.Canvas(
-            self.frame, width=THUMB_W, height=THUMB_H, bg=CARD_BG, highlightthickness=0
+            self.frame,
+            width=width,
+            height=height,
+            bg="#FFFFFF",
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
         )
         self.canvas.pack()
-        draw_drawing(self.canvas, item.drawing, THUMB_W, THUMB_H)
+        draw_drawing(self.canvas, item.drawing, width, height)
 
-        self._caption = tk.Label(self.frame, text=item.display_label, font=LABEL_FONT, bg=CARD_BG)
-        self._caption.pack()
+        self._caption = tk.Label(
+            self.frame, text=item.display_label, font=LABEL_FONT, bg=CARD_BG, fg=COLORS["text"]
+        )
+        self._caption.pack(pady=(4, 0))
 
         self._badge = tk.Label(self.frame, font=SMALL_FONT, bg=CARD_BG)
         self._badge.pack()
@@ -71,24 +95,37 @@ class _Card:
 
     def update(self, item: VoteItem) -> None:
         """更新徽章與選取外框（畫作本身只在重建畫廊時重畫）。"""
-        self._badge.config(text=self._badge_text(item), fg=SELECTED if item.selectable else MUTED)
-        self.frame.config(cursor="hand2" if item.selectable else "arrow")
+        self._badge.config(
+            text=self._badge_text(item),
+            fg=COLORS["primary_text"] if item.selectable else MUTED,
+        )
+        cursor = "hand2" if item.selectable else "arrow"
+        for widget in (self.frame, self.canvas):
+            widget.config(cursor=cursor)
         self.set_selected(item.is_selected)
 
     @staticmethod
     def _badge_text(item: VoteItem) -> str:
         if item.is_safe:
-            return "一定不是間諜（不可投）"
+            return tr("🛡 一定不是間諜")
         if not item.selectable:
-            return "不可投"
-        return "點一下選這張"
+            return tr("不可投")
+        return tr("○ 點一下選這張")
 
     def set_selected(self, selected: bool) -> None:
-        """選取中的卡片加粗外框。"""
+        """選取中的卡片：粗外框、整張變色、徽章寫「✓ 已選這張」。"""
+        bg = SELECTED_BG if selected else CARD_BG
         self.frame.config(
+            bg=bg,
             highlightbackground=SELECTED if selected else BORDER,
-            highlightthickness=3 if selected else 2,
+            highlightthickness=4 if selected else 2,
         )
+        self._caption.config(bg=bg, fg=COLORS["primary_text"] if selected else COLORS["text"])
+        self._badge.config(bg=bg)
+        if selected:
+            self._badge.config(text=tr("✓ 已選這張"), fg=COLORS["primary_text"], font=LABEL_FONT)
+        else:
+            self._badge.config(font=SMALL_FONT)
 
 
 class VotingScreen(tk.Frame):
@@ -106,7 +143,7 @@ class VotingScreen(tk.Frame):
         on_vote: Callable[[str], None],
         on_abstain: Callable[[], None],
     ) -> None:
-        super().__init__(master, padx=PAD, pady=PAD, bg=BG)
+        super().__init__(master, padx=PAD, pady=10, bg=BG)
         self._on_vote = on_vote
         self._on_abstain = on_abstain
         self._view: Any = None
@@ -114,36 +151,38 @@ class VotingScreen(tk.Frame):
         self._state = VoteSelection()
         self._cards: dict[str, _Card] = {}
         self._gallery_key: tuple[tuple[str, Any], ...] | None = None
-        self._radios_key: tuple[Any, ...] | None = None
         self._vote_box_shown = False
         self._countdown = Countdown()
         self._tick_id: str | None = None
 
-        self._message = tk.Label(self, font=HEADING_FONT, bg=BG, wraplength=560, justify="center")
-        self._message.pack(pady=(0, 4))
-        self._timer = tk.Label(self, bg=BG)
-        self._timer.pack()
+        self._timer_pill, self._timer = header_bar(self, tr("🗳  投票時間！"))
+        row = tk.Frame(self, bg=BG)
+        row.pack(fill="x", pady=(SPACE["sm"] + 4, 0))
+        self._message = tk.Label(
+            row,
+            font=font("heading"),
+            bg=BG,
+            fg=COLORS["text"],
+            wraplength=440,
+            justify="left",
+            anchor="w",
+        )
+        self._message.pack(side="left", fill="x", expand=True)
+
+        self._vote_box = tk.Frame(row, bg=BG)
+        self._actions = tk.Frame(self._vote_box, bg=BG)
+        self._submit_button = PillButton(
+            self._actions, tr("先點一張畫作"), self._submit, size="lg", width=260
+        )
+        self._abstain_button = PillButton(
+            self._actions, tr("棄票"), self._abstain, variant="ghost", size="lg", width=120
+        )
+        self._submit_button.pack(side="left", padx=(0, SPACE["sm"]))
+        self._abstain_button.pack(side="left")
+        self._actions.pack()
 
         self._gallery = tk.Frame(self, bg=BG)
-        self._gallery.pack(pady=PAD)
-
-        self._vote_box = tk.Frame(self, bg=BG)
-        tk.Label(
-            self._vote_box,
-            text="投票：你認為哪一張是間諜畫的？",
-            font=LABEL_FONT,
-            bg=BG,
-        ).pack(pady=(0, 4))
-        self._radio_frame = tk.Frame(self._vote_box, bg=BG)
-        self._radio_frame.pack()
-        self._actions = tk.Frame(self._vote_box, bg=BG)
-        self._submit_button = tk.Button(
-            self._actions, text="送出投票", width=12, command=self._submit
-        )
-        self._abstain_button = tk.Button(self._actions, text="棄票", width=8, command=self._abstain)
-        self._submit_button.pack(side="left", padx=(0, 6))
-        self._abstain_button.pack(side="left")
-        self._actions.pack(pady=(PAD, 0))
+        self._gallery.pack(pady=SPACE["sm"])
 
         # 卡片與單選共用同一個選取狀態，兩邊操作結果一致。
         self._choice = tk.StringVar(master=self, value="")
@@ -186,11 +225,15 @@ class VotingScreen(tk.Frame):
             for child in self._gallery.winfo_children():
                 child.destroy()
             self._cards = {}
+            columns, width, height = gallery_layout(len(model.items))
             for index, item in enumerate(model.items):
                 card = _Card(
-                    self._gallery, item, on_click=lambda label=item.label: self._select(label)
+                    self._gallery,
+                    item,
+                    on_click=lambda label=item.label: self._select(label),
+                    size=(width, height),
                 )
-                card.frame.grid(row=index // COLUMNS, column=index % COLUMNS, padx=6, pady=6)
+                card.frame.grid(row=index // columns, column=index % columns, padx=6, pady=6)
                 self._cards[item.label] = card
         else:
             for item in model.items:
@@ -203,41 +246,23 @@ class VotingScreen(tk.Frame):
         if not model.can_vote:
             self._vote_box.pack_forget()
             self._vote_box_shown = False
-            self._radios_key = None
             return
 
-        radios_key = tuple((i.label, i.display_label, i.selectable) for i in model.items)
-        if radios_key != self._radios_key:
-            self._radios_key = radios_key
-            for child in self._radio_frame.winfo_children():
-                child.destroy()
-            for item in model.items:
-                tk.Radiobutton(
-                    self._radio_frame,
-                    text=self._radio_text(item),
-                    value=item.label,
-                    variable=self._choice,
-                    state="normal" if item.selectable else "disabled",
-                    anchor="w",
-                    bg=BG,
-                ).pack(fill="x")
         if not self._vote_box_shown:
             self._vote_box_shown = True
-            self._vote_box.pack(pady=(0, PAD))
+            self._vote_box.pack(side="right")
 
         current = model.selected or ""
         if self._choice.get() != current:
             self._choice.set(current)
-        self._submit_button.config(state="normal" if model.can_submit else "disabled")
-        self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
+        self._refresh_actions(model)
 
-    @staticmethod
-    def _radio_text(item: VoteItem) -> str:
-        if item.is_safe:
-            return f"畫作 {item.display_label}（已標記，不可投）"
-        if not item.selectable:
-            return f"畫作 {item.display_label}（不可投）"
-        return f"畫作 {item.display_label}"
+    def _refresh_actions(self, model: VotingModel) -> None:
+        """送出鍵寫出要投給哪一張；沒選就提示先點畫作。"""
+        chosen = next((i for i in model.items if i.label == model.selected), None)
+        text = tr("🗳  投給 {label}", label=chosen.display_label) if chosen else tr("先點一張畫作")
+        self._submit_button.config(state="normal" if model.can_submit else "disabled", text=text)
+        self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
 
     def _on_choice_written(self, *_args: object) -> None:
         label = self._choice.get()
@@ -261,8 +286,7 @@ class VotingScreen(tk.Frame):
         self._model = model
         for card_label, card in self._cards.items():
             card.set_selected(card_label == model.selected)
-        self._submit_button.config(state="normal" if model.can_submit else "disabled")
-        self._abstain_button.config(state="normal" if model.can_abstain else "disabled")
+        self._refresh_actions(model)
         current = model.selected or ""
         if self._choice.get() != current:
             self._choice.set(current)
@@ -294,7 +318,7 @@ class VotingScreen(tk.Frame):
         """更新倒數文字；歸零或沒有倒數就不再排下一次。"""
         self._cancel_tick()
         remaining = self._countdown.remaining()
-        self._timer.config(text=format_seconds(remaining))
+        self._timer.config(text="" if remaining is None else f"⏱ {math.ceil(remaining)}")
         if remaining:
             self._tick_id = self.after(TICK_MS, self._tick)
 

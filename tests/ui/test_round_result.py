@@ -86,6 +86,11 @@ def test_drawing_rows_mark_spy_and_reference() -> None:
     assert rows["#3"].votes == 2
 
 
+def test_labels_match_the_voting_screen() -> None:
+    model = round_result_model(_view(items=(_item("D3", "Alice", 0),)))
+    assert model.drawings[0].label == "#3"
+
+
 def test_scores_use_core_numbers_for_every_player() -> None:
     scores = {s.name: s for s in round_result_model(_view()).scores}
     assert set(scores) == {"Alice", "Bob", "Charlie", "Dave"}

@@ -47,16 +47,18 @@ testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 
 # ---------------------------------------------------------------- import-linter
-# 分層規則：上層可以 import 下層，下層不可 import 上層。
+# 分層規則：上層可以 import 下層，下層不可 import 上層。runtime 見 core/DESIGN.md 第 2 節。
 # 詳見 docs/architecture.md
 [tool.importlinter]
 root_package = "pretend2paint"
 
 [[tool.importlinter.contracts]]
-name = "Layered architecture: ui > core > streaming > p2p > common"
+name = "Layered architecture: ui | runtime > core > streaming > p2p > common"
 type = "layers"
+# ui 與 runtime 並列（"|"）：都可以用下層，但彼此不能 import，只透過 queue 溝通（ADR 0004）。
+# 兩者共用的 queue 契約放在 common/app.py。
 layers = [
-    "pretend2paint.ui",
+    "pretend2paint.ui | pretend2paint.runtime",
     "pretend2paint.core",
     "pretend2paint.streaming",
     "pretend2paint.p2p",

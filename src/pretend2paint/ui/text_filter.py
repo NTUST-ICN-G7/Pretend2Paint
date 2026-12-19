@@ -6,6 +6,8 @@
 import re
 import unicodedata
 
+from pretend2paint.ui.i18n import tr
+
 MAX_GUESS_LENGTH = 20
 HIDDEN_TEXT = "（不當內容）"
 
@@ -57,9 +59,11 @@ def guess_error(text: str) -> str | None:
     """不能送出的原因；可以送出或還沒輸入時回傳 None。"""
     cleaned = text.strip()
     if len(cleaned) > MAX_GUESS_LENGTH:
-        return f"最多 {MAX_GUESS_LENGTH} 個字（目前 {len(cleaned)} 個字）"
+        return tr(
+            "最多 {limit} 個字（目前 {count} 個字）", limit=MAX_GUESS_LENGTH, count=len(cleaned)
+        )
     if has_profanity(cleaned):
-        return "請不要輸入不當內容"
+        return tr("請不要輸入不當內容")
     return None
 
 

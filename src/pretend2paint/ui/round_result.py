@@ -15,7 +15,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pretend2paint.ui.i18n import tr, word
 from pretend2paint.ui.text_filter import safe_display
+from pretend2paint.ui.voting import display_label
 
 VOID_STATUSES = frozenset({"void_reference", "void_disconnect"})
 
@@ -105,21 +107,21 @@ def _heading(view: Any) -> str:
     round_no = getattr(view, "round_no", 0)
     total = getattr(view, "total_rounds", 0)
     if round_no and total:
-        return f"第 {round_no} / {total} 回合結果"
+        return tr("第 {n} / {total} 回合結果", n=round_no, total=total)
     if round_no:
-        return f"第 {round_no} 回合結果"
-    return "回合結果"
+        return tr("第 {n} 回合結果", n=round_no)
+    return tr("回合結果")
 
 
 def _title(status: str | None, outcome: str | None, guess_correct: bool | None) -> str:
     if status in _VOID_TITLES:
-        return _VOID_TITLES[status]
+        return tr(_VOID_TITLES[status])
     if outcome == "escaped":
-        return _TITLES[("escaped", None)]
+        return tr(_TITLES[("escaped", None)])
     if outcome is not None and guess_correct is not None:
-        return _TITLES.get((outcome, guess_correct), "回合結束")
+        return tr(_TITLES.get((outcome, guess_correct), "回合結束"))
     # Core 還沒給 outcome 時的保守寫法：不自己判斷勝負。
-    return "回合結束"
+    return tr("回合結束")
 
 
 def _drawing_rows(reveal: Any) -> tuple[DrawingRow, ...]:
@@ -127,14 +129,14 @@ def _drawing_rows(reveal: Any) -> tuple[DrawingRow, ...]:
     for item in getattr(reveal, "items", ()):
         notes = []
         if getattr(item, "is_spy", False):
-            notes.append("間諜")
+            notes.append(tr("間諜"))
         if getattr(item, "is_reference", False):
-            notes.append("參考圖")
+            notes.append(tr("參考圖"))
         if getattr(item, "flagged", False):
-            notes.append("違規")
+            notes.append(tr("違規"))
         rows.append(
             DrawingRow(
-                label=item.label,
+                label=display_label(item.label),
                 author=item.nickname,
                 votes=item.votes,
                 note="、".join(notes),
@@ -173,8 +175,8 @@ def _ranking(view: Any, names: Mapping[str, str]) -> tuple[str, tuple[tuple[int,
         (rank, names.get(pid, pid), score) for pid, score, rank in getattr(view, "ranking", ())
     )
     if reason == "finished":
-        return "最終排名", rows
-    return ("目前分數" if snapshot is None else f"分數截至第 {snapshot} 回合"), rows
+        return tr("最終排名"), rows
+    return (tr("目前分數") if snapshot is None else tr("分數截至第 {n} 回合", n=snapshot)), rows
 
 
 def round_result_model(view: Any) -> RoundResultModel:
@@ -198,9 +200,9 @@ def round_result_model(view: Any) -> RoundResultModel:
 
     title = _title(status, outcome, guess_correct)
     if game_over == "host_left" and getattr(view, "snapshot_round", None) is None:
-        title = "遊戲中斷，尚無分數"
+        title = tr("遊戲中斷，尚無分數")
     elif game_over in _INTERRUPTED_TITLES:
-        title = _INTERRUPTED_TITLES[game_over]
+        title = tr(_INTERRUPTED_TITLES[game_over])
 
     return RoundResultModel(
         heading=_heading(view),
@@ -208,8 +210,8 @@ def round_result_model(view: Any) -> RoundResultModel:
         is_void=is_void,
         spy_name=spy_name,
         # 作廢時不公開答案與提示（依 Streaming PR #17 的 ROUND_RESULT 規則）。
-        answer=None if is_void else getattr(reveal, "answer", None),
-        hint=None if is_void else getattr(reveal, "hint", None),
+        answer=None if is_void else word(getattr(reveal, "answer", None)),
+        hint=None if is_void else word(getattr(reveal, "hint", None)),
         spy_guess=None if is_void or spy_guess is None else safe_display(spy_guess),
         guess_correct=None if is_void else guess_correct,
         drawings=() if is_void else _drawing_rows(reveal),
@@ -230,4 +232,4 @@ def format_delta(delta: int) -> str:
 
 def format_total(total: int | None) -> str:
     """總分；Core 沒提供時顯示「未知」。"""
-    return "未知" if total is None else str(total)
+    return tr("未知") if total is None else str(total)

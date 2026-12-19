@@ -4,6 +4,7 @@
 """
 
 import random
+from collections.abc import Mapping
 from types import SimpleNamespace
 
 from pretend2paint.common.types import Drawing, Phase, PlayerId, Role
@@ -33,44 +34,56 @@ ABSTAIN_CHANCE = 0.15
 class PreviewGame:
     """一場只有猜答案與結算的假遊戲；畫面固定以間諜的視角顯示。"""
 
-    def __init__(self, rng: random.Random | None = None) -> None:
+    def __init__(
+        self, rng: random.Random | None = None, names: Mapping[PlayerId, str] | None = None
+    ) -> None:
+        self.names = dict(names or NAMES)
+        self.drawings: dict[PlayerId, Drawing] = {}
         self._rng = rng or random.SystemRandom()
         self._words = WordBank.default()
         self._config = GameConfig()
         self._used: set[str] = set()
         self._last_answer: str | None = None
         self._spy_history: dict[PlayerId, int] = {}
-        self._totals: dict[PlayerId, int] = dict.fromkeys(NAMES, 0)
+        self._totals: dict[PlayerId, int] = dict.fromkeys(self.names, 0)
         self.round_no = 0
         self.start_round()
 
     def start_round(self) -> None:
         """抽題、選間諜、抽參考圖、產生投票。"""
-        rng, players = self._rng, tuple(NAMES)
+        rng, players = self._rng, tuple(self.names)
         self.round_no += 1
+        self.drawings = {}
         self.card = self._words.draw(rng, self._used, last_answer=self._last_answer)
         self._last_answer = self.card.answer
         self.spy = choose_spy(players, rng, self._spy_history)
         civilians = [pid for pid in players if pid != self.spy]
         self.reference = civilians[random_pick_index(len(civilians), rng)]
-        self._order = shuffle_gallery(players, rng)
-        self._text = deal_words(players, self.spy, self.card)[self.spy].text
-        self._cast_votes(civilians)
+        self.order = shuffle_gallery(players, rng)
+        self.deals = deal_words(players, self.spy, self.card)
+        self.cast_votes({})
 
-    def _cast_votes(self, civilians: list[PlayerId]) -> None:
+    def cast_votes(self, fixed: Mapping[PlayerId, PlayerId | None]) -> None:
+        """產生投票；``fixed`` 是已經決定的票（None＝棄票）。"""
+        voters = [pid for pid in self.names if pid != self.spy and pid not in fixed]
         # Core B 目前把「平手但不含間諜」也算平票，與 ui/README 的定義不同；
         # 在 Core 統一之前（#29），預覽不產生這種票型，也不自己改計分。
         while True:
             self.votes = {
                 voter: self._rng.choice(
-                    sorted(valid_vote_targets(tuple(NAMES), voter, self.reference))
+                    sorted(valid_vote_targets(tuple(self.names), voter, self.reference))
                 )
-                for voter in civilians
+                for voter in voters
                 if self._rng.random() >= ABSTAIN_CHANCE
             }
+            self.votes |= {voter: target for voter, target in fixed.items() if target}
             self.vote = resolve_vote(tally_votes(self.votes), self.spy)
             if len(self.vote.top) < 2 or self.spy in self.vote.top:
                 return
+
+    @property
+    def total_rounds(self) -> int:
+        return self._config.rounds
 
     @property
     def must_guess(self) -> bool:
@@ -79,7 +92,7 @@ class PreviewGame:
 
     @property
     def spy_name(self) -> str:
-        return NAMES[self.spy]
+        return self.names[self.spy]
 
     def guess_view(self) -> PlayerView:
         """間諜在 SPY_GUESS 看到的畫面狀態。"""
@@ -90,7 +103,7 @@ class PreviewGame:
             total_rounds=self._config.rounds,
             seconds_left=self._config.phase_seconds[RulePhase.SPY_GUESS],
             my_role=Role.SPY,
-            my_text=self._text,
+            my_text=self.deals[self.spy].text,
             must_guess=True,
         )
 
@@ -99,7 +112,7 @@ class PreviewGame:
         correct = is_correct_guess(guess, self.card) if self.must_guess else None
         delta = score_round(
             RoundOutcome(
-                tuple(NAMES), self.spy, self.votes, self.vote, correct, marked=self.reference
+                tuple(self.names), self.spy, self.votes, self.vote, correct, marked=self.reference
             ),
             self._config.score,
         )
@@ -112,7 +125,7 @@ class PreviewGame:
             round_no=self.round_no,
             total_rounds=self._config.rounds,
             players=tuple(
-                PlayerInfo(pid, name, score=self._totals[pid]) for pid, name in NAMES.items()
+                PlayerInfo(pid, name, score=self._totals[pid]) for pid, name in self.names.items()
             ),
             can_next_round=not finished,
             reveal=self._reveal(guess, correct),
@@ -137,15 +150,15 @@ class PreviewGame:
             hint=self.card.hint,
             items=tuple(
                 RevealItem(
-                    label=f"#{number}",
+                    label=f"D{number}",
                     author=pid,
-                    nickname=NAMES[pid],
-                    drawing=Drawing(),
+                    nickname=self.names[pid],
+                    drawing=self.drawings.get(pid, Drawing()),
                     flagged=False,
                     is_spy=pid == self.spy,
                     is_reference=pid == self.reference,
                     votes=tally[pid],
                 )
-                for number, pid in enumerate(self._order, start=1)
+                for number, pid in enumerate(self.order, start=1)
             ),
         )

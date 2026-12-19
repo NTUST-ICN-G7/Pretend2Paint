@@ -4,44 +4,47 @@ from __future__ import annotations
 
 import base64
 import struct
-import sys
 import tkinter as tk
 import zlib
 from typing import Any
 
-# Modern light-studio theme palette (pure Tkinter, zero external dependencies)
+from pretend2paint.ui.bucket_fill import CELL, flood_fill
+from pretend2paint.ui.i18n import tr
+from pretend2paint.ui.theme import COLORS, FONT_FAMILY
+
+# 舊的顏色名稱保留給既有畫面使用，數值改指向 theme.py 的設計系統。
 THEME: dict[str, str] = {
-    "bg": "#EEF2F7",
-    "surface": "#FFFFFF",
-    "surface_alt": "#F8FAFC",
-    "border": "#CBD5E1",
-    "border_light": "#E2E8F0",
-    "primary": "#4F46E5",
-    "primary_hover": "#4338CA",
-    "primary_soft": "#EEF2FF",
-    "primary_text": "#3730A3",
-    "spy": "#7C3AED",
-    "spy_hover": "#6D28D9",
-    "spy_soft": "#F3E8FF",
-    "spy_text": "#5B21B6",
-    "danger": "#E11D48",
-    "danger_hover": "#BE123C",
-    "danger_soft": "#FFE4E6",
-    "danger_text": "#9F1239",
-    "success": "#059669",
-    "success_soft": "#D1FAE5",
-    "success_text": "#065F46",
-    "warning": "#D97706",
-    "warning_soft": "#FEF3C7",
+    "bg": COLORS["bg"],
+    "surface": COLORS["surface"],
+    "surface_alt": COLORS["surface_alt"],
+    "border": COLORS["border"],
+    "border_light": "#E4F0F8",
+    "primary": COLORS["primary"],
+    "primary_hover": COLORS["primary_hover"],
+    "primary_soft": COLORS["primary_soft"],
+    "primary_text": COLORS["primary_text"],
+    "spy": COLORS["accent"],
+    "spy_hover": COLORS["accent_hover"],
+    "spy_soft": COLORS["accent_soft"],
+    "spy_text": "#B23A1E",
+    "danger": COLORS["error"],
+    "danger_hover": "#C93A3F",
+    "danger_soft": COLORS["error_soft"],
+    "danger_text": "#A3262B",
+    "success": COLORS["success"],
+    "success_soft": COLORS["success_soft"],
+    "success_text": "#13734F",
+    "warning": COLORS["warning"],
+    "warning_soft": COLORS["warning_soft"],
     "warning_text": "#92400E",
-    "text": "#0F172A",
-    "text_secondary": "#475569",
-    "text_muted": "#94A3B8",
-    "disabled_bg": "#CBD5E1",
-    "disabled_fg": "#64748B",
-    "dark_bar": "#0F172A",
-    "dark_btn": "#1E293B",
-    "dark_btn_hover": "#334155",
+    "text": COLORS["text"],
+    "text_secondary": COLORS["text_secondary"],
+    "text_muted": COLORS["text_muted"],
+    "disabled_bg": COLORS["disabled"],
+    "disabled_fg": COLORS["disabled_text"],
+    "dark_bar": COLORS["text"],
+    "dark_btn": "#243B50",
+    "dark_btn_hover": "#33506A",
 }
 
 DEFAULT_CANVAS_WIDTH = 480
@@ -62,6 +65,9 @@ PALETTE_COLORS: tuple[str, ...] = (
     "#92400E",  # Warm brown
 )
 
+SWATCH = 30
+"""色盤與筆刷按鈕的大小（像素）。"""
+
 BRUSH_SIZES: tuple[tuple[str, int], ...] = (
     ("細", 3),
     ("中", 6),
@@ -70,15 +76,7 @@ BRUSH_SIZES: tuple[tuple[str, int], ...] = (
 )
 
 
-def _detect_font_family() -> str:
-    if sys.platform == "win32":
-        return "Microsoft JhengHei UI"
-    if sys.platform == "darwin":
-        return "PingFang TC"
-    return "Noto Sans CJK TC"
-
-
-UI_FONT_FAMILY = _detect_font_family()
+UI_FONT_FAMILY = FONT_FAMILY
 
 
 def ui_font(size: int, weight: str = "normal") -> tuple[str, int, str]:
@@ -96,6 +94,99 @@ def make_card(master: tk.Misc, *, padx: int = 16, pady: int = 14) -> tk.Frame:
         padx=padx,
         pady=pady,
     )
+
+
+class FlatButton(tk.Label):
+    """在 macOS 也看得到底色的按鈕。
+
+    macOS 的 ``tk.Button`` 會忽略 ``bg``，自訂底色加白字會變成灰底白字；
+    這裡用 Label 畫按鈕，參數與 ``tk.Button`` 相同，另外支援 ``command`` 與 ``invoke()``。
+    """
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        *,
+        command: Any = None,
+        disabled_bg: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        kwargs.setdefault("cursor", "hand2")
+        kwargs.setdefault("disabledforeground", THEME["disabled_fg"])
+        super().__init__(master, **kwargs)
+        self._command = command
+        self._disabled_bg = disabled_bg
+        self._enabled_bg = str(self.cget("bg"))
+        self.bind("<ButtonRelease-1>", self._on_click, add="+")
+
+    def configure(self, cnf: Any = None, **kwargs: Any) -> Any:
+        if "command" in kwargs:
+            self._command = kwargs.pop("command")
+        state = kwargs.get("state")
+        if state is not None:
+            disabled = state == "disabled"
+            kwargs.setdefault("cursor", "arrow" if disabled else "hand2")
+            if self._disabled_bg is not None:
+                kwargs.setdefault("bg", self._disabled_bg if disabled else self._enabled_bg)
+        elif "bg" in kwargs and str(self.cget("state")) != "disabled":
+            self._enabled_bg = kwargs["bg"]
+        return super().configure(cnf, **kwargs)
+
+    config = configure
+
+    def invoke(self) -> Any:
+        """和 ``tk.Button.invoke()`` 一樣；停用時不做事。"""
+        if str(self.cget("state")) == "disabled" or self._command is None:
+            return None
+        return self._command()
+
+    def _on_click(self, event: tk.Event[Any]) -> None:
+        inside = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
+        if inside:
+            self.invoke()
+
+
+def primary_button(
+    master: tk.Misc,
+    text: str,
+    command: Any,
+    *,
+    color: str = THEME["primary"],
+    hover: str = THEME["primary_hover"],
+) -> FlatButton:
+    """主要動作（送出、下一局）：有底色、白字，停用時變灰。"""
+    button = FlatButton(
+        master,
+        text=text,
+        command=command,
+        bg=color,
+        fg="#FFFFFF",
+        font=ui_font(12, "bold"),
+        padx=18,
+        pady=8,
+        disabled_bg=THEME["disabled_bg"],
+    )
+    bind_hover(button, color, hover)
+    return button
+
+
+def secondary_button(master: tk.Misc, text: str, command: Any) -> FlatButton:
+    """次要動作（棄票、離開）：白底、深色字、細外框。"""
+    button = FlatButton(
+        master,
+        text=text,
+        command=command,
+        bg=THEME["surface"],
+        fg=THEME["text"],
+        font=ui_font(11),
+        padx=14,
+        pady=7,
+        highlightthickness=1,
+        highlightbackground=THEME["border"],
+        disabled_bg=THEME["surface_alt"],
+    )
+    bind_hover(button, THEME["surface"], THEME["surface_alt"])
+    return button
 
 
 def bind_hover(widget: tk.Widget, normal_bg: str, hover_bg: str) -> None:
@@ -263,7 +354,7 @@ class DrawingCanvas(tk.Frame):
         accent_color: str = THEME["primary"],
         on_change: Any = None,
     ) -> None:
-        super().__init__(master, bg=THEME["surface"])
+        super().__init__(master, bg=THEME["bg"])
         self._width = width
         self._height = height
         self._accent_color = accent_color
@@ -288,64 +379,79 @@ class DrawingCanvas(tk.Frame):
         self._refresh_toolbar_state()
 
     def _build_toolbar(self) -> None:
-        toolbar = tk.Frame(
+        """左邊直式工具列；右邊 ``self.side`` 放色盤。
+
+        畫面可以把題目卡、參考圖放進 ``self.side_top``（色盤上方），
+        把狀態文字與送出鈕放進 ``self.side``（色盤下方）。
+        """
+        tools = tk.Frame(
             self,
-            bg=THEME["surface_alt"],
-            highlightbackground=THEME["border_light"],
+            bg=THEME["surface"],
             highlightthickness=1,
-            padx=10,
-            pady=8,
+            highlightbackground=THEME["border"],
+            padx=6,
+            pady=6,
         )
-        toolbar.pack(fill="x", pady=(0, 10))
+        tools.pack(side="left", fill="y", padx=(0, 12))
 
-        # Row 1: Color swatches
-        color_row = tk.Frame(toolbar, bg=THEME["surface_alt"])
-        color_row.pack(fill="x", pady=(0, 8))
+        def tool_button(text: str, command: Any, fg: str = THEME["text_secondary"]) -> FlatButton:
+            button = FlatButton(
+                tools,
+                text=text,
+                command=command,
+                font=ui_font(10, "bold"),
+                width=5,
+                pady=6,
+                bg=THEME["surface"],
+                fg=fg,
+                highlightthickness=2,
+                highlightbackground=THEME["surface"],
+                disabled_bg=THEME["surface"],
+            )
+            button.pack(pady=3, fill="x")
+            return button
 
-        tk.Label(
-            color_row,
-            text="調色盤",
-            font=ui_font(9, "bold"),
-            bg=THEME["surface_alt"],
-            fg=THEME["text_secondary"],
-            width=6,
-            anchor="w",
-        ).pack(side="left", padx=(0, 4))
+        self._pen_btn = tool_button(tr("✏️\n畫筆"), lambda: self.set_tool("pen"))
+        self._fill_btn = tool_button(tr("🪣\n填滿"), lambda: self.set_tool("fill"))
+        self._eraser_btn = tool_button(tr("🧽\n橡皮擦"), lambda: self.set_tool("eraser"))
+        tk.Frame(tools, height=1, bg=THEME["border"]).pack(fill="x", pady=6)
+        self._undo_btn = tool_button(tr("↩️\n復原"), self.undo)
+        bind_hover(self._undo_btn, THEME["surface"], THEME["surface_alt"])
+        self._clear_btn = tool_button(tr("🗑\n清空"), self.clear, fg=THEME["danger_text"])
+        bind_hover(self._clear_btn, THEME["surface"], THEME["danger_soft"])
 
-        for color in PALETTE_COLORS:
+        self.side = tk.Frame(self, bg=THEME["bg"])
+        self.side.pack(side="right", fill="y", padx=(16, 0))
+        self.side_top = tk.Frame(self.side, bg=THEME["bg"])
+        self.side_top.pack(fill="x")
+
+        palette = make_card(self.side, padx=12, pady=12)
+        palette.pack(fill="x", pady=(12, 0))
+        swatches = tk.Frame(palette, bg=THEME["surface"])
+        swatches.pack(anchor="w")
+        for index, color in enumerate(PALETTE_COLORS):
             swatch = tk.Canvas(
-                color_row,
-                width=26,
-                height=26,
-                bg=THEME["surface_alt"],
+                swatches,
+                width=SWATCH,
+                height=SWATCH,
+                bg=THEME["surface"],
                 highlightthickness=0,
                 bd=0,
                 cursor="hand2",
             )
-            swatch.pack(side="left", padx=2)
+            swatch.grid(row=index // 6, column=index % 6, padx=2, pady=2)
             swatch.bind("<Button-1>", lambda _e, c=color: self.set_color(c))
             self._swatch_canvases[color] = swatch
 
-        # Row 2: Brush sizes + Tools + Actions
-        ctrl_row = tk.Frame(toolbar, bg=THEME["surface_alt"])
-        ctrl_row.pack(fill="x")
-
-        tk.Label(
-            ctrl_row,
-            text="筆刷",
-            font=ui_font(9, "bold"),
-            bg=THEME["surface_alt"],
-            fg=THEME["text_secondary"],
-            width=6,
-            anchor="w",
-        ).pack(side="left", padx=(0, 4))
-
+        tk.Frame(palette, height=1, bg=THEME["border"]).pack(fill="x", pady=8)
+        sizes = tk.Frame(palette, bg=THEME["surface"])
+        sizes.pack(anchor="w")
         for _label, size in BRUSH_SIZES:
             dot_btn = tk.Canvas(
-                ctrl_row,
-                width=28,
-                height=28,
-                bg=THEME["surface_alt"],
+                sizes,
+                width=SWATCH,
+                height=SWATCH,
+                bg=THEME["surface"],
                 highlightthickness=0,
                 bd=0,
                 cursor="hand2",
@@ -354,83 +460,9 @@ class DrawingCanvas(tk.Frame):
             dot_btn.bind("<Button-1>", lambda _e, s=size: self.set_brush_width(s))
             self._size_canvases[size] = dot_btn
 
-        # Subtle vertical divider
-        tk.Frame(ctrl_row, width=1, height=22, bg=THEME["border"]).pack(side="left", padx=10)
-
-        self._pen_btn = tk.Button(
-            ctrl_row,
-            text="✏ 畫筆",
-            font=ui_font(9, "bold"),
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: self.set_tool("pen"),
-        )
-        self._pen_btn.pack(side="left", padx=(0, 4))
-
-        self._eraser_btn = tk.Button(
-            ctrl_row,
-            text="⌫ 橡皮擦",
-            font=ui_font(9, "bold"),
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: self.set_tool("eraser"),
-        )
-        self._eraser_btn.pack(side="left", padx=(0, 4))
-
-        # Right-aligned utility buttons
-        self._clear_btn = tk.Button(
-            ctrl_row,
-            text="🗑 清空",
-            font=ui_font(9, "bold"),
-            bg=THEME["danger_soft"],
-            fg=THEME["danger_text"],
-            activebackground=THEME["danger"],
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.clear,
-        )
-        self._clear_btn.pack(side="right", padx=(4, 0))
-        bind_hover(self._clear_btn, THEME["danger_soft"], "#FECDD3")
-
-        self._undo_btn = tk.Button(
-            ctrl_row,
-            text="↩ 復原",
-            font=ui_font(9, "bold"),
-            bg=THEME["surface"],
-            fg=THEME["text"],
-            activebackground=THEME["border_light"],
-            activeforeground=THEME["text"],
-            relief="flat",
-            bd=0,
-            highlightbackground=THEME["border"],
-            highlightthickness=1,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.undo,
-        )
-        self._undo_btn.pack(side="right")
-        bind_hover(self._undo_btn, THEME["surface"], THEME["border_light"])
-
     def _build_canvas(self) -> None:
-        # Subtle shadow wrapper for a crisp drawing board feel
-        board_wrapper = tk.Frame(
-            self,
-            bg=THEME["border"],
-            padx=1,
-            pady=1,
-        )
-        board_wrapper.pack(anchor="center")
+        board_wrapper = tk.Frame(self, bg=THEME["border"], padx=2, pady=2)
+        board_wrapper.pack(side="left", anchor="n")
 
         self.canvas = tk.Canvas(
             board_wrapper,
@@ -448,56 +480,47 @@ class DrawingCanvas(tk.Frame):
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
 
     def _refresh_toolbar_state(self) -> None:
-        # Redraw circular color swatches with active ring
+        edge = SWATCH - 2
         for color, swatch in self._swatch_canvases.items():
             swatch.delete("all")
-            is_selected = self._tool == "pen" and self._current_color == color
-            if is_selected:
-                swatch.create_oval(2, 2, 24, 24, outline=self._accent_color, width=2, fill="")
-            swatch.create_oval(5, 5, 21, 21, fill=color, outline=THEME["border"], width=1)
+            if self._tool in ("pen", "fill") and self._current_color == color:
+                swatch.create_oval(2, 2, edge, edge, outline=self._accent_color, width=3)
+            swatch.create_oval(7, 7, SWATCH - 7, SWATCH - 7, fill=color, outline=THEME["border"])
 
-        # Redraw brush size dots
+        mid = SWATCH / 2
         for size, dot_btn in self._size_canvases.items():
             dot_btn.delete("all")
-            is_selected = self._brush_width == size
-            if is_selected:
-                dot_btn.create_oval(
-                    2,
-                    2,
-                    26,
-                    26,
-                    fill=THEME["primary_soft"],
-                    outline=self._accent_color,
-                    width=2,
+            selected = self._brush_width == size
+            dot_btn.create_oval(
+                2,
+                2,
+                edge,
+                edge,
+                fill=THEME["primary_soft"] if selected else THEME["surface"],
+                outline=self._accent_color if selected else THEME["border"],
+                width=2 if selected else 1,
+            )
+            r = min(10, max(2, size // 2 + 1))
+            dot_color = self._accent_color if selected else THEME["text"]
+            dot_btn.create_oval(mid - r, mid - r, mid + r, mid + r, fill=dot_color, outline="")
+
+        for tool, button in (
+            ("pen", self._pen_btn),
+            ("eraser", self._eraser_btn),
+            ("fill", self._fill_btn),
+        ):
+            if self._tool == tool:
+                button.configure(
+                    bg=THEME["primary_soft"],
+                    fg=THEME["primary_text"],
+                    highlightbackground=self._accent_color,
                 )
             else:
-                dot_btn.create_oval(
-                    2,
-                    2,
-                    26,
-                    26,
-                    fill=THEME["surface"],
-                    outline=THEME["border_light"],
-                    width=1,
+                button.configure(
+                    bg=THEME["surface"],
+                    fg=THEME["text_secondary"],
+                    highlightbackground=THEME["surface"],
                 )
-            dot_radius = min(9, max(2, size // 2 + 1))
-            dot_color = self._accent_color if is_selected else THEME["text"]
-            dot_btn.create_oval(
-                14 - dot_radius,
-                14 - dot_radius,
-                14 + dot_radius,
-                14 + dot_radius,
-                fill=dot_color,
-                outline="",
-            )
-
-        # Segmented toggle look for Pen vs Eraser
-        if self._tool == "pen":
-            self._pen_btn.configure(bg=self._accent_color, fg="#FFFFFF")
-            self._eraser_btn.configure(bg=THEME["surface"], fg=THEME["text_secondary"])
-        else:
-            self._pen_btn.configure(bg=THEME["surface"], fg=THEME["text_secondary"])
-            self._eraser_btn.configure(bg=self._accent_color, fg="#FFFFFF")
 
     def _active_draw_color(self) -> str:
         return "#FFFFFF" if self._tool == "eraser" else self._current_color
@@ -516,6 +539,9 @@ class DrawingCanvas(tk.Frame):
         if not self._enabled:
             return
         pt = self._clamp_point(int(event.x), int(event.y))
+        if self._tool == "fill":
+            self._fill_at(pt)
+            return
         color = self._active_draw_color()
         width = self._active_draw_width()
         radius = max(1, width // 2)
@@ -535,6 +561,32 @@ class DrawingCanvas(tk.Frame):
         }
         self._active_ids = [dot_id]
         self._last_point = pt
+
+    def _fill_at(self, pt: tuple[int, int]) -> None:
+        """水桶：一次填滿算一筆，復原時整塊一起拿掉。"""
+        runs = flood_fill(self._flat_strokes(), self._width, self._height, *pt, self._current_color)
+        if not runs:
+            return
+        half = CELL / 2
+        ids = []
+        for run in runs:
+            (x0, y), *rest = run["points"]
+            x1 = rest[0][0] if rest else x0
+            ids.append(
+                self.canvas.create_rectangle(
+                    x0 - half, y - half, x1 + half, y + half, fill=run["color"], outline=""
+                )
+            )
+        self._strokes.append({"color": run["color"], "width": CELL, "points": [], "runs": runs})
+        self._stroke_canvas_ids.append(ids)
+        self._notify_change()
+
+    def _flat_strokes(self) -> list[dict[str, Any]]:
+        """把水桶展開成一般筆畫（輸出與計算用）。"""
+        flat: list[dict[str, Any]] = []
+        for stroke in self._strokes:
+            flat.extend(stroke.get("runs") or [stroke])
+        return flat
 
     def _on_drag(self, event: tk.Event[Any]) -> None:
         if not self._enabled or self._active_stroke is None or self._last_point is None:
@@ -575,7 +627,8 @@ class DrawingCanvas(tk.Frame):
         if not self._enabled:
             return
         self._current_color = color
-        self._tool = "pen"
+        if self._tool != "fill":  # 選顏色時保留水桶，方便換色填
+            self._tool = "pen"
         self._refresh_toolbar_state()
 
     def set_brush_width(self, width: int) -> None:
@@ -585,7 +638,7 @@ class DrawingCanvas(tk.Frame):
         self._refresh_toolbar_state()
 
     def set_tool(self, tool: str) -> None:
-        if not self._enabled or tool not in {"pen", "eraser"}:
+        if not self._enabled or tool not in {"pen", "eraser", "fill"}:
             return
         self._tool = tool
         self._refresh_toolbar_state()
@@ -624,6 +677,7 @@ class DrawingCanvas(tk.Frame):
         state = "normal" if enabled else "disabled"
         self._pen_btn.configure(state=state)
         self._eraser_btn.configure(state=state)
+        self._fill_btn.configure(state=state)
         self._undo_btn.configure(state=state)
         self._clear_btn.configure(state=state)
         self.canvas.configure(cursor="crosshair" if enabled else "arrow")
@@ -635,7 +689,9 @@ class DrawingCanvas(tk.Frame):
         return len(self._strokes)
 
     def export_png_base64(self) -> str:
-        return render_strokes_to_png_base64(self._strokes, width=self._width, height=self._height)
+        return render_strokes_to_png_base64(
+            self._flat_strokes(), width=self._width, height=self._height
+        )
 
     def export_drawing_data(self) -> dict[str, Any]:
         return {
@@ -648,7 +704,7 @@ class DrawingCanvas(tk.Frame):
                     "width": s["width"],
                     "points": [list(pt) for pt in s["points"]],
                 }
-                for s in self._strokes
+                for s in self._flat_strokes()
             ],
         }
 
@@ -690,7 +746,7 @@ class DrawingPreview(tk.Frame):
         self.canvas.create_text(
             self._width // 2,
             self._height // 2,
-            text=placeholder,
+            text=tr(placeholder),
             font=ui_font(11),
             fill=THEME["text_muted"],
         )
@@ -743,7 +799,7 @@ class DrawingPreview(tk.Frame):
         if strokes:
             self._render_strokes(strokes, src_w, src_h)
         else:
-            self.clear("無法顯示此畫作")
+            self.clear(tr("無法顯示此畫作"))
 
     def _render_strokes(self, strokes: list[dict[str, Any]], src_w: int, src_h: int) -> None:
         sx = self._width / src_w
