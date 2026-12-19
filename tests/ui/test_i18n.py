@@ -5,9 +5,7 @@ from pathlib import Path
 import pytest
 
 from pretend2paint.ui import i18n, round_result, spy_guess, voting
-from pretend2paint.ui._role_prompt_window import _ROLE_STYLE
 from pretend2paint.ui.app_logic import _WAITING_TEXT
-from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
 from pretend2paint.ui.i18n import EN, tr
 
 UI_DIR = Path(i18n.__file__).parent
@@ -43,11 +41,23 @@ def _constant_strings() -> set[str]:
         *round_result._VOID_TITLES.values(),
         *round_result._INTERRUPTED_TITLES.values(),
         *_WAITING_TEXT.values(),
-        *(style[-1] for style in _ROLE_STYLE.values()),
         spy_guess.WAITING_MESSAGE,
         spy_guess.SUBMITTED_MESSAGE,
     }
     values |= {getattr(voting, n) for n in dir(voting) if n.endswith("_MESSAGE")}
+    return values | _tk_constant_strings()
+
+
+def _tk_constant_strings() -> set[str]:
+    """要 tkinter 才 import 得到的畫面常數；CI 沒有 tkinter 時略過（字面字串仍由 _tr_literals 檢查）。"""
+    try:
+        from pretend2paint.ui._role_prompt_window import _ROLE_STYLE
+        from pretend2paint.ui.drawing_screens import DrawingScreen, SpyDrawingScreen
+    except ModuleNotFoundError as error:
+        if error.name != "tkinter":
+            raise
+        return set()
+    values = {style[-1] for style in _ROLE_STYLE.values()}
     for cls in (DrawingScreen, SpyDrawingScreen):
         values |= {cls._submit_text, cls._accepted_title, cls._accepted_message}
     return values

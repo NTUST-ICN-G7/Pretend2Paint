@@ -1,4 +1,8 @@
-from pretend2paint.ui.waiting_screen import split_waiting_text
+import pytest
+
+pytest.importorskip("tkinter")  # CI 沒有 tkinter；有的電腦照常跑
+
+from pretend2paint.ui.waiting_screen import split_waiting_text  # noqa: E402
 
 
 def test_split_waiting_text_separates_the_players_word():
